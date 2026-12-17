@@ -16,6 +16,8 @@ pub struct VaultEntry {
     pub password: String,
     pub website: String,
     #[serde(default)]
+    pub extra_websites: Vec<String>,
+    #[serde(default)]
     pub totp_secret: String,
     pub notes: String,
     pub created_at: i64,
@@ -48,6 +50,8 @@ pub struct EntrySummary {
     pub folder: String,
     pub username: String,
     pub website: String,
+    #[serde(default)]
+    pub extra_websites: Vec<String>,
     pub has_totp: bool,
     pub updated_at: i64,
 }
@@ -62,6 +66,7 @@ impl From<&VaultEntry> for EntrySummary {
             folder: e.folder.clone(),
             username: e.username.clone(),
             website: e.website.clone(),
+            extra_websites: e.extra_websites.clone(),
             has_totp: !e.totp_secret.trim().is_empty(),
             updated_at: e.updated_at,
         }
@@ -77,8 +82,33 @@ pub struct EntryDraft {
     pub username: String,
     pub password: String,
     pub website: String,
+    pub extra_websites: Vec<String>,
     pub totp_secret: String,
     pub notes: String,
+}
+
+pub fn normalize_websites(primary: &str, extras: &[String]) -> (String, Vec<String>) {
+    let mut seen: Vec<String> = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let lower = trimmed.to_lowercase();
+        if !seen.iter().any(|s| s.to_lowercase() == lower) {
+            seen.push(trimmed.to_string());
+        }
+    };
+    push_unique(primary);
+    for w in extras {
+        push_unique(w);
+    }
+    if seen.is_empty() {
+        (String::new(), Vec::new())
+    } else {
+        let first = seen.remove(0);
+        (first, seen)
+    }
 }
 
 impl fmt::Debug for EntryDraft {

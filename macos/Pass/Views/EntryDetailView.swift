@@ -60,11 +60,12 @@ struct EntryDetailView: View {
 
                 // Fields
                 VStack(alignment: .leading, spacing: 28) {
-                    fieldRow(label: "USERNAME") {
+                    let idKind = VaultStore.identifierKind(for: entry.username)
+                    fieldRow(label: entry.username.isEmpty ? "USERNAME" : idKind.label) {
                         CopyableValuePill(
                             isEnabled: !entry.username.isEmpty,
                             copied: copiedUsername,
-                            help: entry.username.isEmpty ? "" : "Click to copy username",
+                            help: entry.username.isEmpty ? "" : "Click to copy \(idKind.label.lowercased())",
                             action: triggerCopyUsername
                         ) {
                             Text(entry.username.isEmpty ? "—" : entry.username)
@@ -73,9 +74,6 @@ struct EntryDetailView: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        iconButton(systemName: "doc.on.doc", help: "Copy username") {
-                            triggerCopyUsername()
-                        }
                     }
 
                     fieldRow(label: "PASSWORD") {
@@ -98,28 +96,58 @@ struct EntryDetailView: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        HStack(spacing: 12) {
-                            iconButton(
-                                systemName: revealPassword ? "eye.slash" : "eye",
-                                help: revealPassword ? "Hide password" : "Reveal password"
-                            ) {
-                                revealPassword.toggle()
-                            }
-                            iconButton(systemName: "doc.on.doc", help: "Copy password") {
-                                triggerCopyPassword()
-                            }
+                        iconButton(
+                            systemName: revealPassword ? "eye.slash" : "eye",
+                            help: revealPassword ? "Hide password" : "Reveal password"
+                        ) {
+                            revealPassword.toggle()
                         }
                     }
 
-                    fieldRow(label: "WEBSITE") {
-                        Text(entry.website.isEmpty ? "—" : entry.website)
-                            .font(.system(size: 15, design: .monospaced))
-                            .foregroundStyle(Theme.textSecondary)
-                            .textSelection(.enabled)
-                        Spacer()
-                        if !entry.website.isEmpty {
-                            iconButton(systemName: "arrow.up.right.square", help: "Open website") {
-                                store.openWebsite(entry)
+                    let allWebsites = ([entry.website] + entry.extraWebsites)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+
+                    if allWebsites.count <= 1 {
+                        fieldRow(label: "WEBSITE") {
+                            Text(allWebsites.first ?? "—")
+                                .font(.system(size: 15, design: .monospaced))
+                                .foregroundStyle(Theme.textSecondary)
+                                .textSelection(.enabled)
+                            Spacer()
+                            if let url = allWebsites.first {
+                                iconButton(systemName: "arrow.up.right.square", help: "Open website") {
+                                    store.openWebsiteURL(url)
+                                }
+                            }
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("WEBSITES")
+                                .font(.system(size: 11, weight: .medium))
+                                .tracking(1.3)
+                                .foregroundStyle(Theme.textMuted)
+
+                            VStack(spacing: 8) {
+                                ForEach(allWebsites, id: \.self) { url in
+                                    HStack(alignment: .center, spacing: 12) {
+                                        Text(url)
+                                            .font(.system(size: 15, design: .monospaced))
+                                            .foregroundStyle(Theme.textSecondary)
+                                            .textSelection(.enabled)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        iconButton(systemName: "arrow.up.right.square", help: "Open website") {
+                                            store.openWebsiteURL(url)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.bottom, 12)
+                            .overlay(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(Theme.borderSubtle)
+                                    .frame(height: 1)
                             }
                         }
                     }
@@ -361,8 +389,7 @@ private struct CopyableValuePill<Content: View>: View {
         } label: {
             ZStack {
                 content()
-                    .opacity(copied ? 0.16 : 1)
-                    .blur(radius: copied ? 0.6 : 0)
+                    .opacity(copied ? 0 : 1)
 
                 if copied {
                     HStack(spacing: 5) {
@@ -371,7 +398,7 @@ private struct CopyableValuePill<Content: View>: View {
                         Text("Copied")
                             .font(.system(size: 13, weight: .medium))
                     }
-                    .foregroundStyle(Theme.textPrimary.opacity(0.92))
+                    .foregroundStyle(Theme.textPrimary)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
@@ -379,7 +406,11 @@ private struct CopyableValuePill<Content: View>: View {
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill((isHovered || copied) && isEnabled ? Color.primary.opacity(0.08) : Color.clear)
+                    .fill(
+                        copied && isEnabled
+                            ? Theme.bgSelected
+                            : (isHovered && isEnabled ? Color.primary.opacity(0.08) : Color.clear)
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .animation(.easeOut(duration: 0.15), value: isHovered)
@@ -460,16 +491,6 @@ private struct TotpRowView: View {
                     }
 
                     Spacer(minLength: 8)
-
-                    Button(action: triggerCopy) {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Copy 2FA code")
                 } else {
                     Text(errorDetail ?? "Invalid TOTP secret")
                         .font(.system(size: 13))

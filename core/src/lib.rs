@@ -304,6 +304,7 @@ impl VaultHandle {
                         || contains_ignore_case(&e.subtitle, &q)
                         || contains_ignore_case(&e.username, &q)
                         || contains_ignore_case(&e.website, &q)
+                        || e.extra_websites.iter().any(|w| contains_ignore_case(w, &q))
                         || contains_ignore_case(&e.category, &q)
                         || contains_ignore_case(&e.folder, &q))
             })
@@ -342,6 +343,7 @@ impl VaultHandle {
                         || contains_ignore_case(&e.subtitle, &q)
                         || contains_ignore_case(&e.username, &q)
                         || contains_ignore_case(&e.website, &q)
+                        || e.extra_websites.iter().any(|w| contains_ignore_case(w, &q))
                         || contains_ignore_case(&e.category, &q)
                         || contains_ignore_case(&e.folder, &q))
             })
@@ -360,6 +362,8 @@ impl VaultHandle {
 
         let now = now_unix();
         let folder_name = models::normalize_folder_path(&draft.folder);
+        let (website, extra_websites) =
+            models::normalize_websites(&draft.website, &draft.extra_websites);
         let entry = VaultEntry {
             id: uuid::Uuid::new_v4().to_string(),
             title: draft.title.trim().to_string(),
@@ -368,7 +372,8 @@ impl VaultHandle {
             folder: folder_name.clone(),
             username: draft.username.trim().to_string(),
             password: draft.password,
-            website: draft.website.trim().to_string(),
+            website,
+            extra_websites,
             totp_secret: draft.totp_secret.trim().to_string(),
             notes: draft.notes,
             created_at: now,
@@ -411,6 +416,8 @@ impl VaultHandle {
         let mut backup = st.payload.entries[idx].clone();
         let prev_folders = st.payload.folders.clone();
         let folder_name = models::normalize_folder_path(&draft.folder);
+        let (website, extra_websites) =
+            models::normalize_websites(&draft.website, &draft.extra_websites);
         {
             let entry = &mut st.payload.entries[idx];
             entry.password.zeroize();
@@ -422,7 +429,8 @@ impl VaultHandle {
             entry.folder = folder_name.clone();
             entry.username = draft.username.trim().to_string();
             entry.password = draft.password;
-            entry.website = draft.website.trim().to_string();
+            entry.website = website;
+            entry.extra_websites = extra_websites;
             entry.totp_secret = draft.totp_secret.trim().to_string();
             entry.notes = draft.notes;
             entry.updated_at = now_unix().max(entry.updated_at);
@@ -472,6 +480,7 @@ impl VaultHandle {
             entry.notes.clear();
             entry.username.clear();
             entry.website.clear();
+            entry.extra_websites.clear();
             entry.title.clear();
             entry.subtitle.clear();
             entry.folder.clear();
@@ -488,6 +497,51 @@ impl VaultHandle {
         backup.totp_secret.zeroize();
         backup.notes.zeroize();
         Ok(())
+    }
+
+    pub fn add_websites_to_entry(
+        &self,
+        id: String,
+        websites: Vec<String>,
+    ) -> Result<VaultEntry, PassError> {
+        let mut guard = self.lock_state()?;
+        let st = Self::require_unlocked_checked(&self.path, &mut guard)?;
+        let _flock = storage::acquire_lock(&self.path, true)
+            .map_err(|e| PassError::Storage(e.to_string()))?;
+        self.merge_disk_if_changed_locked(st)?;
+
+        let idx = st
+            .payload
+            .entries
+            .iter()
+            .position(|e| e.id == id && e.deleted_at.is_none())
+            .ok_or(PassError::EntryNotFound)?;
+
+        let mut combined = st.payload.entries[idx].extra_websites.clone();
+        combined.extend(websites);
+        let (new_primary, new_extras) =
+            models::normalize_websites(&st.payload.entries[idx].website, &combined);
+
+        if new_primary == st.payload.entries[idx].website
+            && new_extras == st.payload.entries[idx].extra_websites
+        {
+            return Ok(st.payload.entries[idx].clone());
+        }
+
+        let backup = st.payload.entries[idx].clone();
+        {
+            let entry = &mut st.payload.entries[idx];
+            entry.website = new_primary;
+            entry.extra_websites = new_extras;
+            entry.updated_at = now_unix().max(entry.updated_at);
+            entry.revision = entry.revision.saturating_add(1);
+        }
+
+        if let Err(err) = self.write_state_locked(st) {
+            st.payload.entries[idx] = backup;
+            return Err(err);
+        }
+        Ok(st.payload.entries[idx].clone())
     }
 
     pub fn list_folders(&self) -> Result<Vec<String>, PassError> {
@@ -984,6 +1038,7 @@ impl VaultHandle {
                 username: username.to_string(),
                 password: password.to_string(),
                 website: website.to_string(),
+                extra_websites: Vec::new(),
                 totp_secret: totp_secret.to_string(),
                 notes: String::new(),
                 created_at: ts,
@@ -1189,6 +1244,7 @@ mod tests {
                 username: "framer_user".into(),
                 password: "Tr0ub4dor&3!ExtraStrong".into(),
                 website: "framer.com".into(),
+                extra_websites: vec![],
                 totp_secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into(),
                 notes: "".into(),
             })
@@ -1296,6 +1352,7 @@ mod tests {
                 username: "mxwq".into(),
                 password: "StrongPassword!99".into(),
                 website: "github.com".into(),
+                extra_websites: vec![],
                 totp_secret: "".into(),
                 notes: "".into(),
             })
@@ -1323,6 +1380,7 @@ mod tests {
                 username: "mxwq".into(),
                 password: "StrongPassword!99".into(),
                 website: "github.com".into(),
+                extra_websites: vec![],
                 totp_secret: "".into(),
                 notes: "".into(),
             })
@@ -1340,6 +1398,7 @@ mod tests {
                 username: "admin".into(),
                 password: "AnotherStrong#88".into(),
                 website: "stripe.com".into(),
+                extra_websites: vec![],
                 totp_secret: "".into(),
                 notes: "".into(),
             })
@@ -1381,6 +1440,7 @@ mod tests {
                 username: "user".into(),
                 password: "StrongPassword!99".into(),
                 website: "bank.example".into(),
+                extra_websites: vec![],
                 totp_secret: "".into(),
                 notes: "".into(),
             })
@@ -1412,5 +1472,18 @@ mod tests {
             .is_err());
         let to_root = reopened.move_folder("Personal/Cloud".into(), "".into()).unwrap();
         assert_eq!(to_root, "Cloud");
+
+        // Extra websites deduplication and append
+        let updated = reopened
+            .add_websites_to_entry(
+                entry.id.clone(),
+                vec!["bank.example".into(), "app.bank.example".into(), "  pay.bank.example ".into()],
+            )
+            .unwrap();
+        assert_eq!(updated.website, "bank.example");
+        assert_eq!(
+            updated.extra_websites,
+            vec!["app.bank.example".to_string(), "pay.bank.example".to_string()]
+        );
     }
 }

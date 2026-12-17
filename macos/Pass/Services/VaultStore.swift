@@ -138,6 +138,44 @@ final class VaultStore {
         }.count
     }
 
+    /// Top most frequently used usernames, emails, and phone numbers across the vault.
+    var frequentUsernames: [String] {
+        var counts: [String: (display: String, count: Int)] = [:]
+        for entry in entries {
+            let trimmed = entry.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if var existing = counts[key] {
+                existing.count += 1
+                counts[key] = existing
+            } else {
+                counts[key] = (trimmed, 1)
+            }
+        }
+        return counts.values
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.display.localizedCaseInsensitiveCompare(rhs.display) == .orderedAscending
+            }
+            .prefix(6)
+            .map(\.display)
+    }
+
+    static func identifierKind(for raw: String) -> (label: String, icon: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("@"), let at = trimmed.firstIndex(of: "@"),
+           trimmed[trimmed.index(after: at)...].contains(".") {
+            return ("EMAIL", "envelope.fill")
+        }
+        let digits = trimmed.filter(\.isNumber)
+        let allowedPhoneChars = CharacterSet(charactersIn: "0123456789+()- .")
+        if digits.count >= 7,
+           trimmed.unicodeScalars.allSatisfy({ allowedPhoneChars.contains($0) }) {
+            return ("PHONE", "phone.fill")
+        }
+        return ("USERNAME", "person.fill")
+    }
+
     func isFolderExpanded(_ path: String) -> Bool {
         if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return true
@@ -179,6 +217,7 @@ final class VaultStore {
                 || $0.subtitle.lowercased().contains(q)
                 || $0.username.lowercased().contains(q)
                 || $0.website.lowercased().contains(q)
+                || $0.extraWebsites.contains { $0.lowercased().contains(q) }
                 || $0.category.lowercased().contains(q)
                 || $0.folder.lowercased().contains(q)
         }
@@ -755,6 +794,7 @@ final class VaultStore {
             username: entry.username,
             password: entry.password,
             website: entry.website,
+            extraWebsites: entry.extraWebsites,
             totpSecret: entry.totpSecret,
             notes: entry.notes
         )
@@ -855,8 +895,45 @@ final class VaultStore {
         }
     }
 
+    func findMatchingEntry(username: String, password: String, excludingID: String? = nil) -> VaultEntry? {
+        guard !password.isEmpty else { return nil }
+        let userTrim = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return entries.first { entry in
+            if let excludingID, entry.id == excludingID { return false }
+            guard entry.password == password else { return false }
+            if !userTrim.isEmpty {
+                return entry.username.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(userTrim) == .orderedSame
+            }
+            return password.count >= 6
+        }
+    }
+
+    func addWebsites(_ urls: [String], to entry: VaultEntry) {
+        guard let handle else { return }
+        let cleaned = urls
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        do {
+            let updated = try handle.addWebsitesToEntry(id: entry.id, websites: cleaned)
+            reloadEntries(selectID: updated.id)
+            isCreating = false
+            isEditing = false
+            showToast("Website added to \(updated.title)")
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
     func openWebsite(_ entry: VaultEntry) {
-        let raw = entry.website.trimmingCharacters(in: .whitespacesAndNewlines)
+        openWebsiteURL(entry.website)
+    }
+
+    func openWebsiteURL(_ rawUrl: String) {
+        let raw = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         let urlString = raw.contains("://") ? raw : "https://\(raw)"
         guard let url = URL(string: urlString),

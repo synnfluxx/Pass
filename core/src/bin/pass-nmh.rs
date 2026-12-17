@@ -251,8 +251,10 @@ fn handle_request(req: &mut Request, vault_path: &str, session_arc: &Arc<Mutex<S
                     let mut summaries: Vec<EntrySummaryRow> = entries
                         .into_iter()
                         .map(|e| {
-                            let host = normalize_host(&e.website);
-                            let matched = hosts_match(&domain, &host);
+                            let matched = hosts_match(&domain, &normalize_host(&e.website))
+                                || e.extra_websites
+                                    .iter()
+                                    .any(|w| hosts_match(&domain, &normalize_host(w)));
                             EntrySummaryRow {
                                 id: e.id,
                                 title: e.title,

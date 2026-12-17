@@ -69,6 +69,7 @@ private struct MenuBarPopoverView: View {
                 || $0.subtitle.lowercased().contains(q)
                 || $0.username.lowercased().contains(q)
                 || $0.website.lowercased().contains(q)
+                || $0.extraWebsites.contains { $0.lowercased().contains(q) }
                 || $0.folder.lowercased().contains(q)
         }
     }

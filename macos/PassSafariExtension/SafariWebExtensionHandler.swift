@@ -182,8 +182,8 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
                 let entries = try handle.listEntrySummaries(query: query)
                 session.touch()
                 var summaries: [[String: Any]] = entries.map { e in
-                    let host = Self.normalizeHost(e.website)
-                    let matched = Self.hostsMatch(domain: domain, entryHost: host)
+                    let matched = Self.hostsMatch(domain: domain, entryHost: Self.normalizeHost(e.website))
+                        || e.extraWebsites.contains { Self.hostsMatch(domain: domain, entryHost: Self.normalizeHost($0)) }
                     return [
                         "id": e.id,
                         "title": e.title,

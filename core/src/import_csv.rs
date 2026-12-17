@@ -215,6 +215,7 @@ pub fn import_apple_csv_into_payload(
             username,
             password,
             website,
+            extra_websites: Vec::new(),
             totp_secret,
             notes,
             created_at: now,
@@ -325,12 +326,13 @@ pub fn import_cxf_json_into_payload(
         for item in account.items {
             let item_title = item.title.unwrap_or_default().trim().to_string();
             let item_subtitle = item.subtitle.unwrap_or_default().trim().to_string();
-            let scope_url = item
+            let scope_urls = item
                 .scope
                 .as_ref()
-                .and_then(|s| s.urls.first())
-                .cloned()
+                .map(|s| s.urls.clone())
                 .unwrap_or_default();
+            let scope_url = scope_urls.first().cloned().unwrap_or_default();
+            let extra_urls: Vec<String> = scope_urls.into_iter().skip(1).collect();
 
             let mut username = String::new();
             let mut password = String::new();
@@ -453,6 +455,7 @@ pub fn import_cxf_json_into_payload(
                     username,
                     password,
                     website: scope_url,
+                    extra_websites: extra_urls,
                     totp_secret,
                     notes,
                     created_at: now,
