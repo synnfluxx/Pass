@@ -1,0 +1,52 @@
+# Rust
+core/target/
+**/target/
+**/*.rs.bk
+
+# Xcode & macOS build artifacts
+macos/build/
+macos/Generated/
+DerivedData/
+build/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.app
+*.appex
+
+# Release packaging
+dist/
+*.dmg
+*.tar.gz
+checksums.sha256
+
+# Vaults, exports & signing secrets (never commit!)
+*.passvault
+*.passvault.bak
+.*.passvault.epoch
+*.csv
+*.p12
+*.pem
+*.cer
+*.mobileprovision
+.env
+.env.*
+
+# OS & Editors
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.vscode/
+.idea/
+*.swp
+*~

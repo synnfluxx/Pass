@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Test & Build (macOS arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Run Rust unit & E2E tests
+        run: cargo test --manifest-path core/Cargo.toml
+
+      - name: Validate extension scripts
+        run: |
+          for f in extension/*.js; do
+            node --check "$f"
+          done
+          python3 -m json.tool extension/manifest.json >/dev/null
+
+      - name: Build Rust static library & UniFFI Swift bindings
+        run: ./scripts/build_rust.sh
+
+      - name: Build pass-nmh release binary
+        run: cargo build --release --manifest-path core/Cargo.toml --bin pass-nmh
+
+      - name: Build Pass.app & PassSafariExtension (Release)
+        run: |
+          xcodebuild \
+            -project macos/Pass.xcodeproj \
+            -scheme Pass \
+            -configuration Release \
+            -derivedDataPath macos/build \
+            CODE_SIGNING_ALLOWED=NO \
+            build

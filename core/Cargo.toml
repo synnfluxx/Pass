@@ -1,0 +1,59 @@
+[package]
+name = "pass_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+name = "pass_core"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[[bin]]
+name = "pass-nmh"
+path = "src/bin/pass-nmh.rs"
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+argon2 = { version = "0.5", features = ["zeroize"] }
+chacha20poly1305 = "0.10"
+hmac = "0.12"
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+psl = "2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+thiserror = "2"
+uniffi = "0.29"
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = { version = "1.8", features = ["derive"] }
+zxcvbn = "3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = false
+codegen-units = 1
+strip = "symbols"
+
+# Keep cryptographic primitives at maximum speed so Argon2id stays competitive with crackers.
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.p256]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3

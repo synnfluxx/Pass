@@ -1,0 +1,717 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B00100010000000000000001 /* pass_core.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100010000000000000001 /* pass_core.swift */; };
+		B00100020000000000000001 /* PassApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100020000000000000001 /* PassApp.swift */; };
+		B00100030000000000000001 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100030000000000000001 /* Theme.swift */; };
+		B00100040000000000000001 /* MenuBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100040000000000000001 /* MenuBarController.swift */; };
+		B00100050000000000000001 /* VaultConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100050000000000000001 /* VaultConfig.swift */; };
+		B00100060000000000000001 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100060000000000000001 /* KeychainService.swift */; };
+		B00100070000000000000001 /* SecureClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100070000000000000001 /* SecureClipboard.swift */; };
+		B00100080000000000000001 /* AutoFillSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100080000000000000001 /* AutoFillSync.swift */; };
+		B00100090000000000000001 /* GlobalHotkey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100090000000000000001 /* GlobalHotkey.swift */; };
+		B00100100000000000000001 /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100100000000000000001 /* VaultStore.swift */; };
+		B00100110000000000000001 /* LockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100110000000000000001 /* LockView.swift */; };
+		B00100120000000000000001 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100120000000000000001 /* MainView.swift */; };
+		B00100130000000000000001 /* EntryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100130000000000000001 /* EntryDetailView.swift */; };
+		B00100140000000000000001 /* EntryEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100140000000000000001 /* EntryEditorView.swift */; };
+		B00100170000000000000001 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100170000000000000001 /* AppSettings.swift */; };
+		B00100180000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100180000000000000001 /* SettingsView.swift */; };
+		B00100150000000000000001 /* PassAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = P00200010000000000000001 /* PassAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B00100160000000000000001 /* PassSafariExtension.appex in Embed Safari Extension */ = {isa = PBXBuildFile; fileRef = P00300010000000000000001 /* PassSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B00100190000000000000001 /* libpass_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F00100190000000000000001 /* libpass_core.a */; };
+		B00100200000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00100200000000000000001 /* Assets.xcassets */; };
+
+		B00200010000000000000001 /* pass_core.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100010000000000000001 /* pass_core.swift */; };
+		B00200020000000000000001 /* VaultConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100050000000000000001 /* VaultConfig.swift */; };
+		B00200030000000000000001 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100060000000000000001 /* KeychainService.swift */; };
+		B00200040000000000000001 /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00200010000000000000001 /* CredentialProviderViewController.swift */; };
+		B00200050000000000000001 /* libpass_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F00100190000000000000001 /* libpass_core.a */; };
+
+		B00300010000000000000001 /* pass_core.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100010000000000000001 /* pass_core.swift */; };
+		B00300020000000000000001 /* VaultConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100050000000000000001 /* VaultConfig.swift */; };
+		B00300030000000000000001 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00300010000000000000001 /* SafariWebExtensionHandler.swift */; };
+		B00300050000000000000001 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100060000000000000001 /* KeychainService.swift */; };
+		B00300040000000000000001 /* libpass_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F00100190000000000000001 /* libpass_core.a */; };
+		B00300110000000000000001 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = F00400010000000000000001 /* manifest.json */; };
+		B00300120000000000000001 /* background.js in Resources */ = {isa = PBXBuildFile; fileRef = F00400020000000000000001 /* background.js */; };
+		B00300130000000000000001 /* popup.html in Resources */ = {isa = PBXBuildFile; fileRef = F00400030000000000000001 /* popup.html */; };
+		B00300140000000000000001 /* popup.css in Resources */ = {isa = PBXBuildFile; fileRef = F00400040000000000000001 /* popup.css */; };
+		B00300150000000000000001 /* popup.js in Resources */ = {isa = PBXBuildFile; fileRef = F00400050000000000000001 /* popup.js */; };
+		B00300160000000000000001 /* passkey-inject.js in Resources */ = {isa = PBXBuildFile; fileRef = F00400060000000000000001 /* passkey-inject.js */; };
+		B00300170000000000000001 /* passkey-bridge.js in Resources */ = {isa = PBXBuildFile; fileRef = F00400070000000000000001 /* passkey-bridge.js */; };
+		B00300180000000000000001 /* icons in Resources */ = {isa = PBXBuildFile; fileRef = F00400080000000000000001 /* icons */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C00100010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = T00200010000000000000001;
+			remoteInfo = PassAutoFill;
+		};
+		C00200010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = T00300010000000000000001;
+			remoteInfo = PassSafariExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D00100010000000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B00100150000000000000001 /* PassAutoFill.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D00200010000000000000001 /* Embed Safari Extension */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B00100160000000000000001 /* PassSafariExtension.appex in Embed Safari Extension */,
+			);
+			name = "Embed Safari Extension";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		F00100010000000000000001 /* pass_core.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = pass_core.swift; sourceTree = "<group>"; };
+		F00100020000000000000001 /* PassApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassApp.swift; sourceTree = "<group>"; };
+		F00100030000000000000001 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		F00100040000000000000001 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
+		F00100050000000000000001 /* VaultConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultConfig.swift; sourceTree = "<group>"; };
+		F00100060000000000000001 /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
+		F00100070000000000000001 /* SecureClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureClipboard.swift; sourceTree = "<group>"; };
+		F00100080000000000000001 /* AutoFillSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoFillSync.swift; sourceTree = "<group>"; };
+		F00100090000000000000001 /* GlobalHotkey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalHotkey.swift; sourceTree = "<group>"; };
+		F00100100000000000000001 /* VaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStore.swift; sourceTree = "<group>"; };
+		F00100110000000000000001 /* LockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockView.swift; sourceTree = "<group>"; };
+		F00100120000000000000001 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
+		F00100130000000000000001 /* EntryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryDetailView.swift; sourceTree = "<group>"; };
+		F00100140000000000000001 /* EntryEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryEditorView.swift; sourceTree = "<group>"; };
+		F00100150000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F00100160000000000000001 /* Pass.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Pass.entitlements; sourceTree = "<group>"; };
+		F00100170000000000000001 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		F00100180000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		F00100190000000000000001 /* libpass_core.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libpass_core.a; sourceTree = "<group>"; };
+		F00100200000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+
+		F00200010000000000000001 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
+		F00200020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F00200030000000000000001 /* PassAutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PassAutoFill.entitlements; sourceTree = "<group>"; };
+
+		F00300010000000000000001 /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
+		F00300020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F00300030000000000000001 /* PassSafariExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PassSafariExtension.entitlements; sourceTree = "<group>"; };
+
+		F00400010000000000000001 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
+		F00400020000000000000001 /* background.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = background.js; sourceTree = "<group>"; };
+		F00400030000000000000001 /* popup.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = popup.html; sourceTree = "<group>"; };
+		F00400040000000000000001 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = popup.css; sourceTree = "<group>"; };
+		F00400050000000000000001 /* popup.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = popup.js; sourceTree = "<group>"; };
+		F00400060000000000000001 /* passkey-inject.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "passkey-inject.js"; sourceTree = "<group>"; };
+		F00400070000000000000001 /* passkey-bridge.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "passkey-bridge.js"; sourceTree = "<group>"; };
+		F00400080000000000000001 /* icons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = icons; sourceTree = "<group>"; };
+
+		P00100010000000000000001 /* Pass.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pass.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		P00200010000000000000001 /* PassAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PassAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		P00300010000000000000001 /* PassSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PassSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		G00000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				G00100010000000000000001 /* Generated */,
+				G00200010000000000000001 /* Pass */,
+				G00300010000000000000001 /* PassAutoFill */,
+				G00500010000000000000001 /* PassSafariExtension */,
+				G00600010000000000000001 /* WebExtensionResources */,
+				G00400010000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G00100010000000000000001 /* Generated */ = {
+			isa = PBXGroup;
+			children = (
+				F00100010000000000000001 /* pass_core.swift */,
+				F00100190000000000000001 /* libpass_core.a */,
+			);
+			path = Generated;
+			sourceTree = "<group>";
+		};
+		G00200010000000000000001 /* Pass */ = {
+			isa = PBXGroup;
+			children = (
+				G00200020000000000000001 /* App */,
+				G00200030000000000000001 /* Services */,
+				G00200040000000000000001 /* Views */,
+				F00100150000000000000001 /* Info.plist */,
+				F00100160000000000000001 /* Pass.entitlements */,
+				F00100200000000000000001 /* Assets.xcassets */,
+			);
+			path = Pass;
+			sourceTree = "<group>";
+		};
+		G00200020000000000000001 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				F00100020000000000000001 /* PassApp.swift */,
+				F00100030000000000000001 /* Theme.swift */,
+				F00100040000000000000001 /* MenuBarController.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		G00200030000000000000001 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				F00100050000000000000001 /* VaultConfig.swift */,
+				F00100060000000000000001 /* KeychainService.swift */,
+				F00100070000000000000001 /* SecureClipboard.swift */,
+				F00100080000000000000001 /* AutoFillSync.swift */,
+				F00100090000000000000001 /* GlobalHotkey.swift */,
+				F00100100000000000000001 /* VaultStore.swift */,
+				F00100170000000000000001 /* AppSettings.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		G00200040000000000000001 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F00100110000000000000001 /* LockView.swift */,
+				F00100120000000000000001 /* MainView.swift */,
+				F00100130000000000000001 /* EntryDetailView.swift */,
+				F00100140000000000000001 /* EntryEditorView.swift */,
+				F00100180000000000000001 /* SettingsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		G00300010000000000000001 /* PassAutoFill */ = {
+			isa = PBXGroup;
+			children = (
+				F00200010000000000000001 /* CredentialProviderViewController.swift */,
+				F00200020000000000000001 /* Info.plist */,
+				F00200030000000000000001 /* PassAutoFill.entitlements */,
+			);
+			path = PassAutoFill;
+			sourceTree = "<group>";
+		};
+		G00500010000000000000001 /* PassSafariExtension */ = {
+			isa = PBXGroup;
+			children = (
+				F00300010000000000000001 /* SafariWebExtensionHandler.swift */,
+				F00300020000000000000001 /* Info.plist */,
+				F00300030000000000000001 /* PassSafariExtension.entitlements */,
+			);
+			path = PassSafariExtension;
+			sourceTree = "<group>";
+		};
+		G00600010000000000000001 /* WebExtensionResources */ = {
+			isa = PBXGroup;
+			children = (
+				F00400010000000000000001 /* manifest.json */,
+				F00400020000000000000001 /* background.js */,
+				F00400030000000000000001 /* popup.html */,
+				F00400040000000000000001 /* popup.css */,
+				F00400050000000000000001 /* popup.js */,
+				F00400060000000000000001 /* passkey-inject.js */,
+				F00400070000000000000001 /* passkey-bridge.js */,
+				F00400080000000000000001 /* icons */,
+			);
+			name = WebExtensionResources;
+			path = ../extension;
+			sourceTree = "<group>";
+		};
+		G00400010000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				P00100010000000000000001 /* Pass.app */,
+				P00200010000000000000001 /* PassAutoFill.appex */,
+				P00300010000000000000001 /* PassSafariExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		K00100010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00100190000000000000001 /* libpass_core.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		K00200010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00200050000000000000001 /* libpass_core.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		K00300010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00300040000000000000001 /* libpass_core.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXNativeTarget section */
+		T00100010000000000000001 /* Pass */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = L00100010000000000000001 /* Build configuration list for PBXNativeTarget "Pass" */;
+			buildPhases = (
+				S00100010000000000000001 /* Sources */,
+				K00100010000000000000001 /* Frameworks */,
+				R00100010000000000000001 /* Resources */,
+				D00200010000000000000001 /* Embed Safari Extension */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E00200010000000000000001 /* PBXTargetDependency */,
+			);
+			name = Pass;
+			productName = Pass;
+			productReference = P00100010000000000000001 /* Pass.app */;
+			productType = "com.apple.product-type.application";
+		};
+		T00200010000000000000001 /* PassAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = L00200010000000000000001 /* Build configuration list for PBXNativeTarget "PassAutoFill" */;
+			buildPhases = (
+				S00200010000000000000001 /* Sources */,
+				K00200010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PassAutoFill;
+			productName = PassAutoFill;
+			productReference = P00200010000000000000001 /* PassAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		T00300010000000000000001 /* PassSafariExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = L00300010000000000000001 /* Build configuration list for PBXNativeTarget "PassSafariExtension" */;
+			buildPhases = (
+				S00300010000000000000001 /* Sources */,
+				K00300010000000000000001 /* Frameworks */,
+				R00300010000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PassSafariExtension;
+			productName = PassSafariExtension;
+			productReference = P00300010000000000000001 /* PassSafariExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = L00000010000000000000001 /* Build configuration list for PBXProject "Pass" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = G00000010000000000000001;
+			productRefGroup = G00400010000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T00100010000000000000001 /* Pass */,
+				T00300010000000000000001 /* PassSafariExtension */,
+				T00200010000000000000001 /* PassAutoFill */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R00100010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00100200000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		R00300010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00300110000000000000001 /* manifest.json in Resources */,
+				B00300120000000000000001 /* background.js in Resources */,
+				B00300130000000000000001 /* popup.html in Resources */,
+				B00300140000000000000001 /* popup.css in Resources */,
+				B00300150000000000000001 /* popup.js in Resources */,
+				B00300160000000000000001 /* passkey-inject.js in Resources */,
+				B00300170000000000000001 /* passkey-bridge.js in Resources */,
+				B00300180000000000000001 /* icons in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S00100010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00100010000000000000001 /* pass_core.swift in Sources */,
+				B00100020000000000000001 /* PassApp.swift in Sources */,
+				B00100030000000000000001 /* Theme.swift in Sources */,
+				B00100040000000000000001 /* MenuBarController.swift in Sources */,
+				B00100050000000000000001 /* VaultConfig.swift in Sources */,
+				B00100060000000000000001 /* KeychainService.swift in Sources */,
+				B00100070000000000000001 /* SecureClipboard.swift in Sources */,
+				B00100080000000000000001 /* AutoFillSync.swift in Sources */,
+				B00100090000000000000001 /* GlobalHotkey.swift in Sources */,
+				B00100100000000000000001 /* VaultStore.swift in Sources */,
+				B00100110000000000000001 /* LockView.swift in Sources */,
+				B00100120000000000000001 /* MainView.swift in Sources */,
+				B00100130000000000000001 /* EntryDetailView.swift in Sources */,
+				B00100140000000000000001 /* EntryEditorView.swift in Sources */,
+				B00100170000000000000001 /* AppSettings.swift in Sources */,
+				B00100180000000000000001 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		S00200010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00200010000000000000001 /* pass_core.swift in Sources */,
+				B00200020000000000000001 /* VaultConfig.swift in Sources */,
+				B00200030000000000000001 /* KeychainService.swift in Sources */,
+				B00200040000000000000001 /* CredentialProviderViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		S00300010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00300010000000000000001 /* pass_core.swift in Sources */,
+				B00300020000000000000001 /* VaultConfig.swift in Sources */,
+				B00300050000000000000001 /* KeychainService.swift in Sources */,
+				B00300030000000000000001 /* SafariWebExtensionHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E00100010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = T00200010000000000000001 /* PassAutoFill */;
+			targetProxy = C00100010000000000000001 /* PBXContainerItemProxy */;
+		};
+		E00200010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = T00300010000000000000001 /* PassSafariExtension */;
+			targetProxy = C00200010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		X00000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Generated/include",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Generated",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Generated/include",
+				);
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		X00000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Generated/include",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Generated",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Generated/include",
+				);
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		X00100010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = Pass/Pass.entitlements;
+				INFOPLIST_FILE = Pass/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lpass_core",
+					"-framework",
+					"Security",
+					"-framework",
+					"LocalAuthentication",
+					"-framework",
+					"AuthenticationServices",
+					"-framework",
+					"Carbon",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mxwq.pass;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		X00100020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = Pass/Pass.entitlements;
+				INFOPLIST_FILE = Pass/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lpass_core",
+					"-framework",
+					"Security",
+					"-framework",
+					"LocalAuthentication",
+					"-framework",
+					"AuthenticationServices",
+					"-framework",
+					"Carbon",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mxwq.pass;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		X00200010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PassAutoFill/PassAutoFill.entitlements;
+				INFOPLIST_FILE = PassAutoFill/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lpass_core",
+					"-framework",
+					"Security",
+					"-framework",
+					"LocalAuthentication",
+					"-framework",
+					"AuthenticationServices",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mxwq.pass.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		X00200020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PassAutoFill/PassAutoFill.entitlements;
+				INFOPLIST_FILE = PassAutoFill/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lpass_core",
+					"-framework",
+					"Security",
+					"-framework",
+					"LocalAuthentication",
+					"-framework",
+					"AuthenticationServices",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mxwq.pass.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		X00300010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PassSafariExtension/PassSafariExtension.entitlements;
+				INFOPLIST_FILE = PassSafariExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lpass_core",
+					"-framework",
+					"SafariServices",
+					"-framework",
+					"Security",
+					"-framework",
+					"LocalAuthentication",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mxwq.pass.safari;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		X00300020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PassSafariExtension/PassSafariExtension.entitlements;
+				INFOPLIST_FILE = PassSafariExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lpass_core",
+					"-framework",
+					"SafariServices",
+					"-framework",
+					"Security",
+					"-framework",
+					"LocalAuthentication",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mxwq.pass.safari;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		L00000010000000000000001 /* Build configuration list for PBXProject "Pass" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				X00000010000000000000001 /* Debug */,
+				X00000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		L00100010000000000000001 /* Build configuration list for PBXNativeTarget "Pass" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				X00100010000000000000001 /* Debug */,
+				X00100020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		L00200010000000000000001 /* Build configuration list for PBXNativeTarget "PassAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				X00200010000000000000001 /* Debug */,
+				X00200020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		L00300010000000000000001 /* Build configuration list for PBXNativeTarget "PassSafariExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				X00300010000000000000001 /* Debug */,
+				X00300020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A00000010000000000000001 /* Project object */;
+}

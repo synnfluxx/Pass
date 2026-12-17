@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="ext-bg" x1="512" y1="32" x2="512" y2="992" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#24252B"/>
+      <stop offset="45%" stop-color="#111216"/>
+      <stop offset="100%" stop-color="#050608"/>
+    </linearGradient>
+    <linearGradient id="ext-rim" x1="512" y1="32" x2="512" y2="992" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="ext-badge" x1="512" y1="184" x2="512" y2="840" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#F2F2F6"/>
+      <stop offset="100%" stop-color="#D8D8E0"/>
+    </linearGradient>
+  </defs>
+  <path d="M 304,32 L 720,32 C 830,32 888,54 929,95 C 970,136 992,194 992,304 L 992,720 C 992,830 970,888 929,929 C 888,970 830,992 720,992 L 304,992 C 194,992 136,970 95,929 C 54,888 32,830 32,720 L 32,304 C 32,194 54,136 95,95 C 136,54 194,32 304,32 Z" fill="url(#ext-bg)"/>
+  <path d="M 304,36 L 720,36 C 828,36 885,58 926,98 C 966,139 988,196 988,304 L 988,720 C 988,828 966,885 926,926 C 885,966 828,988 720,988 L 304,988 C 196,988 139,966 98,926 C 58,885 36,828 36,720 L 36,304 C 36,196 58,139 98,98 C 139,58 196,36 304,36 Z" fill="none" stroke="url(#ext-rim)" stroke-width="8"/>
+  <path fill-rule="evenodd" d="M 370,184 L 654,184 C 730,184 770,198 798,226 C 826,254 840,294 840,370 L 840,654 C 840,730 826,770 798,798 C 770,826 730,840 654,840 L 370,840 C 294,840 254,826 226,798 C 198,770 184,730 184,654 L 184,370 C 184,294 198,254 226,226 C 254,198 294,184 370,184 Z M 512,324 C 455.7,324 410,369.7 410,426 C 410,465.2 432.2,499.2 464.8,516.3 L 438.8,672 C 435.4,692.4 451.1,711 471.8,711 L 552.2,711 C 572.9,711 588.6,692.4 585.2,672 L 559.2,516.3 C 591.8,499.2 614,465.2 614,426 C 614,369.7 568.3,324 512,324 Z" fill="url(#ext-badge)"/>
+</svg>

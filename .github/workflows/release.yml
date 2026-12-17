@@ -1,0 +1,253 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.2.0 or v0.2.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    name: Build & Publish macOS DMG (arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version & tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ github.event.inputs.version }}"
+          else
+            RAW="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${RAW#v}"
+          TAG="v${VERSION}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid version: '$RAW' (expected semver like 0.2.0 or v0.2.0)" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp version into Info.plist and manifest.json
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          BUILD_NUM="${{ steps.meta.outputs.build_number }}"
+          for plist in \
+            macos/Pass/Info.plist \
+            macos/PassSafariExtension/Info.plist \
+            macos/PassAutoFill/Info.plist; do
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$plist"
+          done
+          python3 -c '
+          import json, pathlib, sys
+          p = pathlib.Path("extension/manifest.json")
+          data = json.loads(p.read_text(encoding="utf-8"))
+          data["version"] = sys.argv[1].split("-")[0]
+          p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          ' "$VERSION"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Run Rust unit & E2E tests
+        run: cargo test --manifest-path core/Cargo.toml
+
+      - name: Validate extension JS & JSON
+        run: |
+          for f in extension/*.js; do
+            node --check "$f"
+          done
+          python3 -m json.tool extension/manifest.json >/dev/null
+
+      - name: Build Rust core, UniFFI Swift bindings & pass-nmh
+        run: |
+          ./scripts/build_rust.sh
+          cargo build --release --manifest-path core/Cargo.toml --bin pass-nmh
+
+      - name: Import signing certificate (if configured in Secrets)
+        id: signing
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/pass-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="$RUNNER_TEMP/cert.p12"
+
+            echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH" >/dev/null
+            rm -f "$CERT_PATH"
+
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application|Apple Development/ {print $2; exit}')"
+            if [ -z "$IDENTITY" ]; then
+              echo "Error: No valid macOS signing identity found inside APPLE_CERT_P12_BASE64" >&2
+              exit 1
+            fi
+            echo "mode=signed" >> "$GITHUB_OUTPUT"
+            echo "identity=${IDENTITY}" >> "$GITHUB_OUTPUT"
+            echo "keychain=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=adhoc" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Pass.app (Release arm64)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "${{ steps.signing.outputs.mode }}" = "signed" ]; then
+            xcodebuild \
+              -project macos/Pass.xcodeproj \
+              -scheme Pass \
+              -configuration Release \
+              -derivedDataPath macos/build \
+              DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="${{ steps.signing.outputs.identity }}" \
+              OTHER_CODE_SIGN_FLAGS="--timestamp" \
+              build
+          else
+            xcodebuild \
+              -project macos/Pass.xcodeproj \
+              -scheme Pass \
+              -configuration Release \
+              -derivedDataPath macos/build \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+
+            APP="macos/build/Build/Products/Release/Pass.app"
+            APPEX="$APP/Contents/PlugIns/PassSafariExtension.appex"
+            # Ad-hoc sign nested appex first, then host app (required on Apple Silicon)
+            codesign --force --sign - --entitlements macos/PassSafariExtension/PassSafariExtension.entitlements --timestamp=none "$APPEX"
+            codesign --force --sign - --entitlements macos/Pass/Pass.entitlements --timestamp=none "$APP"
+          fi
+
+          codesign --verify --deep --strict --verbose=2 macos/build/Build/Products/Release/Pass.app
+
+      - name: Package DMG & release artifacts
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p dist
+
+          DMG_PATH="dist/Pass-${VERSION}-arm64.dmg"
+          ./scripts/package_dmg.sh \
+            macos/build/Build/Products/Release/Pass.app \
+            "$DMG_PATH" \
+            "Pass ${VERSION}"
+
+          # Also package pass-nmh binary for Chrome/Arc/Brave extension users
+          NMH_STAGE="$RUNNER_TEMP/pass-nmh-stage"
+          mkdir -p "$NMH_STAGE"
+          cp core/target/release/pass-nmh "$NMH_STAGE/pass-nmh"
+          tar -czf "dist/pass-nmh-${VERSION}-arm64.tar.gz" -C "$NMH_STAGE" pass-nmh
+
+          (cd dist && shasum -a 256 "Pass-${VERSION}-arm64.dmg" "pass-nmh-${VERSION}-arm64.tar.gz" > checksums.sha256)
+          cat dist/checksums.sha256
+
+      - name: Notarize & staple DMG (if Apple Notary secrets configured)
+        env:
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "${{ steps.signing.outputs.mode }}" = "signed" ] \
+             && [ -n "$APPLE_NOTARY_APPLE_ID" ] \
+             && [ -n "$APPLE_NOTARY_PASSWORD" ] \
+             && [ -n "$APPLE_TEAM_ID" ]; then
+            VERSION="${{ steps.meta.outputs.version }}"
+            DMG_PATH="dist/Pass-${VERSION}-arm64.dmg"
+            xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_NOTARY_APPLE_ID" \
+              --password "$APPLE_NOTARY_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$DMG_PATH"
+            (cd dist && shasum -a 256 "Pass-${VERSION}-arm64.dmg" "pass-nmh-${VERSION}-arm64.tar.gz" > checksums.sha256)
+          else
+            echo "Notarization secrets not configured; skipping notarytool."
+          fi
+
+      - name: Cleanup temporary keychain
+        if: always() && steps.signing.outputs.keychain != ''
+        run: security delete-keychain "${{ steps.signing.outputs.keychain }}" || true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          SIGN_MODE="${{ steps.signing.outputs.mode }}"
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## Pass ${TAG} (macOS Apple Silicon)
+
+          ### Install or Upgrade
+          1. Download \`Pass-${VERSION}-arm64.dmg\` and open it.
+          2. Drag **Pass.app** into **Applications** (choose **Replace** when upgrading — your encrypted vault at \`~/Library/Application Support/Pass/\` and settings are preserved).
+          3. Launch **Pass** from Applications.
+          EOF
+
+          if [ "$SIGN_MODE" != "signed" ]; then
+            cat >> "$NOTES_FILE" <<'EOF'
+
+          > **Note (ad-hoc signed build):** If macOS Gatekeeper blocks the first launch of a downloaded DMG, run:
+          > ```sh
+          > xattr -cr /Applications/Pass.app
+          > ```
+          EOF
+          fi
+
+          PRERELEASE_FLAG=""
+          if [ "${{ github.event.inputs.prerelease }}" = "true" ] || [[ "$VERSION" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "dist/Pass-${VERSION}-arm64.dmg" \
+              "dist/pass-nmh-${VERSION}-arm64.tar.gz" \
+              "dist/checksums.sha256" \
+              --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" \
+              "dist/Pass-${VERSION}-arm64.dmg" \
+              "dist/pass-nmh-${VERSION}-arm64.tar.gz" \
+              "dist/checksums.sha256" \
+              --title "Pass ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --generate-notes \
+              $PRERELEASE_FLAG
+          fi

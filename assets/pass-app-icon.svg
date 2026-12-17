@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="pass-tile-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#24252B"/>
+      <stop offset="44%" stop-color="#111216"/>
+      <stop offset="100%" stop-color="#050608"/>
+    </linearGradient>
+    <radialGradient id="pass-tile-sheen" cx="512" cy="140" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pass-tile-rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="30%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="75%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+    <radialGradient id="pass-badge-shadow" cx="512" cy="548" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="58%" stop-color="#000000" stop-opacity="0.62"/>
+      <stop offset="82%" stop-color="#000000" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pass-badge-fill" x1="512" y1="252" x2="512" y2="772" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#F1F2F6"/>
+      <stop offset="100%" stop-color="#D4D6DF"/>
+    </linearGradient>
+    <linearGradient id="pass-badge-rim" x1="512" y1="252" x2="512" y2="772" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="pass-keyhole-bg" x1="512" y1="374" x2="512" y2="654" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#07090D"/>
+      <stop offset="68%" stop-color="#0C1722"/>
+      <stop offset="100%" stop-color="#193A4F"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M 332,100 L 692,100 C 786,100 836,118 871,153 C 906,188 924,238 924,332 L 924,692 C 924,786 906,836 871,871 C 836,906 786,924 692,924 L 332,924 C 238,924 188,906 153,871 C 118,836 100,786 100,692 L 100,332 C 100,238 118,188 153,153 C 188,118 238,100 332,100 Z" fill="url(#pass-tile-bg)"/>
+  <path d="M 332,100 L 692,100 C 786,100 836,118 871,153 C 906,188 924,238 924,332 L 924,692 C 924,786 906,836 871,871 C 836,906 786,924 692,924 L 332,924 C 238,924 188,906 153,871 C 118,836 100,786 100,692 L 100,332 C 100,238 118,188 153,153 C 188,118 238,100 332,100 Z" fill="url(#pass-tile-sheen)"/>
+  <path d="M 332,103 L 692,103 C 784,103 833,121 868,156 C 903,191 921,240 921,332 L 921,692 C 921,784 903,833 868,868 C 833,903 784,921 692,921 L 332,921 C 240,921 191,903 156,868 C 121,833 103,784 103,692 L 103,332 C 103,240 121,191 156,156 C 191,121 240,103 332,103 Z" fill="none" stroke="url(#pass-tile-rim)" stroke-width="4"/>
+
+  <circle cx="512" cy="548" r="320" fill="url(#pass-badge-shadow)"/>
+
+  <path d="M 512,370 C 468.9,370 434,404.9 434,448 C 434,478.2 451.2,504.4 476.4,517.3 L 456.8,630.6 C 454,646.8 466.5,662 483,662 L 541,662 C 557.5,662 570,646.8 567.2,630.6 L 547.6,517.3 C 572.8,504.4 590,478.2 590,448 C 590,404.9 555.1,370 512,370 Z" fill="url(#pass-keyhole-bg)"/>
+
+  <path fill-rule="evenodd" d="M 400,252 L 624,252 C 684,252 716,263 738.5,285.5 C 761,308 772,340 772,400 L 772,624 C 772,684 761,716 738.5,738.5 C 716,761 684,772 624,772 L 400,772 C 340,772 308,761 285.5,738.5 C 263,716 252,684 252,624 L 252,400 C 252,340 263,308 285.5,285.5 C 308,263 340,252 400,252 Z M 512,374 C 471.1,374 438,407.1 438,448 C 438,476.6 454.2,501.4 478,513.8 L 459,624.5 C 456.4,639.8 468.2,654 483.8,654 L 540.2,654 C 555.8,654 567.6,639.8 565,624.5 L 546,513.8 C 569.8,501.4 586,476.6 586,448 C 586,407.1 552.9,374 512,374 Z" fill="url(#pass-badge-fill)"/>
+
+  <path d="M 400,254 L 624,254 C 683,254 714.5,265 736.8,287.2 C 759,309.5 770,341 770,400 L 770,624 C 770,683 759,714.5 736.8,736.8 C 714.5,759 683,770 624,770 L 400,770 C 341,770 309.5,759 287.2,736.8 C 265,714.5 254,683 254,624 L 254,400 C 254,341 265,309.5 287.2,287.2 C 309.5,265 341,254 400,254 Z" fill="none" stroke="url(#pass-badge-rim)" stroke-width="3"/>
+</svg>

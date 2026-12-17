@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pass</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="badge-mini">P</span>
+        <span class="brand-name">Pass</span>
+      </div>
+      <span id="domain-pill" class="domain-pill"></span>
+    </header>
+
+    <section id="lock-view" class="lock-view hidden">
+      <p class="subtitle">Unlock local vault</p>
+      <button id="touchid-btn" type="button" class="btn-primary hidden" style="width:100%;margin-bottom:10px;">
+        Unlock with Touch ID
+      </button>
+      <form id="unlock-form" class="unlock-form">
+        <input
+          id="master-password"
+          type="password"
+          placeholder="Master password"
+          autocomplete="off"
+          required
+        />
+        <div id="lock-error" class="error hidden"></div>
+        <button id="unlock-btn" type="submit" class="btn-primary">Unlock</button>
+      </form>
+      <p id="host-hint" class="hint hidden"></p>
+    </section>
+
+    <section id="vault-view" class="vault-view hidden">
+      <div class="tabs">
+        <button id="tab-logins" class="tab active" type="button">Logins</button>
+        <button id="tab-passkeys" class="tab" type="button">Passkeys</button>
+      </div>
+
+      <div id="search-wrap" class="search-wrap">
+        <input id="search-input" type="text" placeholder="Search vault..." autocomplete="off" />
+      </div>
+
+      <div id="entries-list" class="entries-list"></div>
+
+      <footer class="footer">
+        <span id="toast" class="toast"></span>
+        <button id="lock-btn" class="btn-link" type="button">Lock</button>
+      </footer>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
