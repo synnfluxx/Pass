@@ -23,7 +23,7 @@ struct EntryEditorView: View {
         let initialPassword = existing?.password ?? ""
         _title = State(initialValue: existing?.title ?? "")
         _subtitle = State(initialValue: existing?.subtitle ?? "")
-        _category = State(initialValue: existing?.category ?? "DEVELOPER TOOL")
+        _category = State(initialValue: existing?.category ?? "")
         _folder = State(initialValue: existing?.folder ?? store.selectedFolder ?? "")
         _username = State(initialValue: existing?.username ?? "")
         _password = State(initialValue: initialPassword)
@@ -50,11 +50,6 @@ struct EntryEditorView: View {
 
                 HStack(spacing: 16) {
                     editorField("TITLE", text: $title, placeholder: "Framer")
-                    editorField("LABEL / SUBTITLE", text: $subtitle, placeholder: "design-team")
-                }
-
-                HStack(spacing: 16) {
-                    editorField("CATEGORY", text: $category, placeholder: "DEVELOPER TOOL")
                     editorField("FOLDER", text: $folder, placeholder: "Work / Personal")
                 }
 

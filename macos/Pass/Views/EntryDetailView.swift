@@ -9,8 +9,6 @@ struct EntryDetailView: View {
     @State private var revealPassword = false
     @State private var confirmDelete = false
     @State private var hoverDelete = false
-    @State private var hoverUsername = false
-    @State private var hoverPassword = false
     @State private var copiedUsername = false
     @State private var copiedPassword = false
     @State private var copyFeedbackTasks: [String: Task<Void, Never>] = [:]
@@ -63,85 +61,43 @@ struct EntryDetailView: View {
                 // Fields
                 VStack(alignment: .leading, spacing: 28) {
                     fieldRow(label: "USERNAME") {
-                        Button {
-                            triggerCopyUsername()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(entry.username.isEmpty ? "—" : entry.username)
-                                    .font(.system(size: 15, design: .monospaced))
-                                    .foregroundStyle(Theme.textPrimary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                                if copiedUsername {
-                                    copiedBadge
-                                        .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9)
-                                    .fill((hoverUsername || copiedUsername) && !entry.username.isEmpty ? Theme.rowHover : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9)
-                                    .stroke(hoverUsername && !entry.username.isEmpty ? Theme.borderSubtle : Color.clear, lineWidth: 1)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 9))
-                            .animation(.easeOut(duration: 0.16), value: hoverUsername)
-                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: copiedUsername)
+                        CopyableValuePill(
+                            isEnabled: !entry.username.isEmpty,
+                            copied: copiedUsername,
+                            help: entry.username.isEmpty ? "" : "Click to copy username",
+                            action: triggerCopyUsername
+                        ) {
+                            Text(entry.username.isEmpty ? "—" : entry.username)
+                                .font(.system(size: 15, design: .monospaced))
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, -10)
-                        .help(entry.username.isEmpty ? "" : "Click to copy username")
-                        .onHover { hoverUsername = $0 }
-
+                        Spacer(minLength: 8)
                         iconButton(systemName: "doc.on.doc", help: "Copy username") {
                             triggerCopyUsername()
                         }
                     }
 
                     fieldRow(label: "PASSWORD") {
-                        Button {
-                            triggerCopyPassword()
-                        } label: {
-                            HStack(spacing: 10) {
-                                if revealPassword {
-                                    Text(highlightedPassword)
-                                        .font(.system(size: 15, design: .monospaced))
-                                        .lineLimit(1)
-                                } else {
-                                    // Fixed bullet length avoids leaking password length when masked.
-                                    Text("••••••••••••••")
-                                        .font(.system(size: 15, design: .monospaced))
-                                        .tracking(2)
-                                        .foregroundStyle(Theme.textPrimary)
-                                }
-                                Spacer(minLength: 8)
-                                if copiedPassword {
-                                    copiedBadge
-                                        .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                                }
+                        CopyableValuePill(
+                            isEnabled: !entry.password.isEmpty,
+                            copied: copiedPassword,
+                            help: entry.password.isEmpty ? "" : "Click to copy password",
+                            action: triggerCopyPassword
+                        ) {
+                            if revealPassword {
+                                Text(highlightedPassword)
+                                    .font(.system(size: 15, design: .monospaced))
+                                    .lineLimit(1)
+                            } else {
+                                // Fixed bullet length avoids leaking password length when masked.
+                                Text("••••••••••••••")
+                                    .font(.system(size: 15, design: .monospaced))
+                                    .tracking(2)
+                                    .foregroundStyle(Theme.textPrimary)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9)
-                                    .fill((hoverPassword || copiedPassword) && !entry.password.isEmpty ? Theme.rowHover : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9)
-                                    .stroke(hoverPassword && !entry.password.isEmpty ? Theme.borderSubtle : Color.clear, lineWidth: 1)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 9))
-                            .animation(.easeOut(duration: 0.16), value: hoverPassword)
-                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: copiedPassword)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, -10)
-                        .help(entry.password.isEmpty ? "" : "Click to copy password")
-                        .onHover { hoverPassword = $0 }
-
+                        Spacer(minLength: 8)
                         HStack(spacing: 12) {
                             iconButton(
                                 systemName: revealPassword ? "eye.slash" : "eye",
@@ -309,20 +265,6 @@ struct EntryDetailView: View {
         }
     }
 
-    private var copiedBadge: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 9.5, weight: .bold))
-            Text("Copied!")
-                .font(.system(size: 11, weight: .semibold))
-        }
-        .foregroundStyle(Theme.success)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Theme.success.opacity(0.14))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
     private func triggerCopyUsername() {
         guard !entry.username.isEmpty else { return }
         store.copyUsername(entry)
@@ -403,6 +345,53 @@ struct EntryDetailView: View {
     }
 }
 
+private struct CopyableValuePill<Content: View>: View {
+    let isEnabled: Bool
+    let copied: Bool
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            guard isEnabled else { return }
+            action()
+        } label: {
+            ZStack {
+                content()
+                    .opacity(copied ? 0.16 : 1)
+                    .blur(radius: copied ? 0.6 : 0)
+
+                if copied {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.doc.fill")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("Copied")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.textPrimary.opacity(0.92))
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill((isHovered || copied) && isEnabled ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+            .animation(.easeOut(duration: 0.18), value: copied)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -8)
+        .help(help)
+        .onHover { isHovered = $0 }
+    }
+}
+
 /// Caches the computed TOTP code across its entire time step (e.g. 30s) so FFI is called once per period
 /// instead of every second, and text selection is preserved across countdown ticks.
 private struct TotpRowView: View {
@@ -414,7 +403,6 @@ private struct TotpRowView: View {
     @State private var stepEndEpoch: Int64 = 0
     @State private var isValid = true
     @State private var errorDetail: String?
-    @State private var isHovered = false
     @State private var copied = false
     @State private var copiedTask: Task<Void, Never>?
 
@@ -427,66 +415,42 @@ private struct TotpRowView: View {
 
             HStack(alignment: .center, spacing: 12) {
                 if isValid, let code {
-                    Button {
-                        triggerCopy()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(formatTotp(code))
-                                .font(.system(size: 17, weight: .medium, design: .monospaced))
-                                .tracking(1.5)
-                                .foregroundStyle(Theme.textPrimary)
-                            Spacer(minLength: 8)
-                            if copied {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 9.5, weight: .bold))
-                                    Text("Copied!")
-                                        .font(.system(size: 11, weight: .semibold))
-                                }
-                                .foregroundStyle(Theme.success)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Theme.success.opacity(0.14))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill((isHovered || copied) ? Theme.rowHover : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9)
-                                .stroke(isHovered ? Theme.borderSubtle : Color.clear, lineWidth: 1)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 9))
-                        .animation(.easeOut(duration: 0.16), value: isHovered)
-                        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: copied)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, -10)
-                    .help("Click to copy 2FA code")
-                    .onHover { isHovered = $0 }
-
                     TimelineView(.periodic(from: .now.roundedDownToSecond, by: 1.0)) { context in
                         let nowSec = Int64(context.date.timeIntervalSince1970)
-                        let rem = max(1, Int(stepEndEpoch - nowSec))
-                        HStack(spacing: 12) {
-                            Text("\(rem)s")
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(rem <= 5 ? Theme.danger : Theme.textMuted)
-                                .frame(width: 28, alignment: .trailing)
-                            Button(action: triggerCopy) {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .frame(width: 28, height: 28)
-                                    .contentShape(Rectangle())
+                        let rem = max(1, min(Int(period), Int(stepEndEpoch - nowSec)))
+                        let progress = CGFloat(rem) / CGFloat(max(1, Int(period)))
+                        let ringColor = rem <= 5 ? Theme.danger : Theme.success
+
+                        HStack(spacing: 10) {
+                            ZStack {
+                                Circle()
+                                    .stroke(Theme.progressTrack, lineWidth: 2.5)
+                                Circle()
+                                    .trim(from: 0, to: progress)
+                                    .stroke(
+                                        ringColor,
+                                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                                    )
+                                    .rotationEffect(.degrees(-90))
+                                    .animation(
+                                        rem == Int(period) ? nil : .linear(duration: 0.95),
+                                        value: rem
+                                    )
                             }
-                            .buttonStyle(.plain)
-                            .help("Copy 2FA code")
+                            .frame(width: 18, height: 18)
+                            .help("\(rem)s remaining")
+
+                            CopyableValuePill(
+                                isEnabled: true,
+                                copied: copied,
+                                help: "Click to copy 2FA code",
+                                action: triggerCopy
+                            ) {
+                                Text(formatTotp(code))
+                                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                    .tracking(1.5)
+                                    .foregroundStyle(Theme.textPrimary)
+                            }
                         }
                         .onChange(of: nowSec) { _, current in
                             if current >= stepEndEpoch {
@@ -494,6 +458,18 @@ private struct TotpRowView: View {
                             }
                         }
                     }
+
+                    Spacer(minLength: 8)
+
+                    Button(action: triggerCopy) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy 2FA code")
                 } else {
                     Text(errorDetail ?? "Invalid TOTP secret")
                         .font(.system(size: 13))
