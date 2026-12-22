@@ -8,10 +8,12 @@ use zeroize::Zeroizing;
 
 use crate::models::{PasskeyAssertion, PasskeyCreation, PasskeyRecord};
 
-// WebAuthn flags: UP (0x01) | BE (0x08) | BS (0x10) | AT (0x40); UV (0x04) set ONLY when genuinely verified.
-const FLAGS_ATTESTATION_BASE: u8 = 0x59;
-const FLAGS_ASSERTION_BASE: u8 = 0x19;
+// WebAuthn flags for single-device local credentials (BE=0, BS=0):
+// UP (0x01) | AT (0x40) for attestation, UP (0x01) for assertion; UV (0x04) set ONLY when genuinely verified.
+const FLAGS_ATTESTATION_BASE: u8 = 0x41;
+const FLAGS_ASSERTION_BASE: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
+const MAX_CLIENT_DATA_BYTES: usize = 4096;
 
 pub fn create_passkey(
     rp_id: &str,
@@ -128,28 +130,43 @@ pub fn sign_assertion(
 }
 
 fn validate_client_data_for_rp(client_data_json: &[u8], rp_id: &str) -> Result<(), String> {
+    if client_data_json.is_empty() || client_data_json.len() > MAX_CLIENT_DATA_BYTES {
+        return Err("clientDataJSON exceeds allowed size".into());
+    }
     let val: serde_json::Value = serde_json::from_slice(client_data_json)
         .map_err(|_| "Malformed clientDataJSON".to_string())?;
-    if val.get("type").and_then(|v| v.as_str()) != Some("webauthn.get") {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "clientDataJSON must be a JSON object".to_string())?;
+    if obj.get("type").and_then(|v| v.as_str()) != Some("webauthn.get") {
         return Err("clientDataJSON type must be webauthn.get".into());
     }
-    let challenge = val
-        .get("challenge")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if challenge.is_empty() || challenge.len() > 256 {
+    let challenge = obj.get("challenge").and_then(|v| v.as_str()).unwrap_or("");
+    if challenge.is_empty()
+        || challenge.len() > 256
+        || !challenge
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        || b64url_decode(challenge)
+            .map(|d| d.is_empty())
+            .unwrap_or(true)
+    {
         return Err("Missing or invalid challenge in clientDataJSON".into());
     }
-    if val.get("crossOrigin").and_then(|v| v.as_bool()) == Some(true) {
-        return Err("Cross-origin WebAuthn assertions are not supported".into());
+    if let Some(cross_origin) = obj.get("crossOrigin") {
+        if cross_origin.as_bool() != Some(false) {
+            return Err("Cross-origin WebAuthn assertions are not supported".into());
+        }
     }
-    let origin = val
+    let origin = obj
         .get("origin")
         .and_then(|v| v.as_str())
         .ok_or("Missing origin in clientDataJSON")?;
     let host = extract_origin_host(origin)?;
     if !is_valid_rp_for_host(rp_id, &host) {
-        return Err(format!("Origin host '{host}' is not allowed for rp_id '{rp_id}'"));
+        return Err(format!(
+            "Origin host '{host}' is not allowed for rp_id '{rp_id}'"
+        ));
     }
     Ok(())
 }
@@ -210,9 +227,12 @@ pub fn is_valid_rp_for_host(rp_id: &str, host: &str) -> bool {
 }
 
 fn extract_origin_host(origin: &str) -> Result<String, String> {
+    if origin.is_empty() || origin.len() > 300 || !origin.is_ascii() {
+        return Err("Origin must be a valid ASCII serialized origin".into());
+    }
     if origin
         .bytes()
-        .any(|b| b <= 0x20 || matches!(b, b'?' | b'#' | b'@' | b'\\'))
+        .any(|b| b <= 0x20 || b == 0x7F || matches!(b, b'?' | b'#' | b'@' | b'\\' | b'[' | b']'))
     {
         return Err("Invalid character in origin".into());
     }
@@ -222,7 +242,7 @@ fn extract_origin_host(origin: &str) -> Result<String, String> {
     } else if let Some(rest) = origin.strip_prefix("http://") {
         (true, rest)
     } else {
-        return Err("Origin must use https:// (or http://localhost)".into());
+        return Err("Origin must use lowercase https:// (or http://localhost)".into());
     };
 
     if authority.contains('/') || authority.is_empty() {
@@ -233,24 +253,39 @@ fn extract_origin_host(origin: &str) -> Result<String, String> {
         Some((h, p)) => (h, Some(p)),
         None => (authority, None),
     };
+    if host_raw.is_empty() {
+        return Err("Missing hostname in origin".into());
+    }
 
     if let Some(port_str) = port_opt {
-        let port: u16 = port_str.parse().map_err(|_| "Invalid port in origin".to_string())?;
+        if port_str.is_empty()
+            || port_str.starts_with('0')
+            || !port_str.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err("Invalid port syntax in origin".into());
+        }
+        let port: u16 = port_str
+            .parse()
+            .map_err(|_| "Invalid port range in origin".to_string())?;
         if port == 0 {
             return Err("Invalid port 0 in origin".into());
         }
     }
 
-    let host = host_raw.to_lowercase();
-    if is_http {
-        if host != "localhost" {
-            return Err("Plaintext http:// origin is only allowed for exact localhost".into());
-        }
-        return Ok(host);
+    // Browser serialized origins always use lowercase ASCII (Punycode for IDN).
+    if host_raw.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err("Origin hostname must be canonical lowercase ASCII".into());
     }
 
-    if host == "localhost" || is_valid_dns_host(&host) {
-        Ok(host)
+    if is_http {
+        if host_raw != "localhost" {
+            return Err("Plaintext http:// origin is only allowed for exact localhost".into());
+        }
+        return Ok(host_raw.to_string());
+    }
+
+    if host_raw == "localhost" || is_valid_dns_host(host_raw) {
+        Ok(host_raw.to_string())
     } else {
         Err("Invalid origin hostname".into())
     }
@@ -317,8 +352,16 @@ pub fn b64url_encode(input: &[u8]) -> String {
     let mut i = 0;
     while i < input.len() {
         let b0 = input[i] as u32;
-        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let b1 = if i + 1 < input.len() {
+            input[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < input.len() {
+            input[i + 2] as u32
+        } else {
+            0
+        };
         let triple = (b0 << 16) | (b1 << 8) | b2;
 
         out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
@@ -409,16 +452,22 @@ mod tests {
         .unwrap();
 
         let att_auth_data = b64url_decode(&creation.authenticator_data_b64url).unwrap();
-        assert_eq!(att_auth_data[32], 0x59); // UV=0 when not biometrically verified
+        assert_eq!(att_auth_data[32], 0x41); // UP|AT, BE=0, BS=0, UV=0
 
-        let client_data = br#"{"type":"webauthn.get","challenge":"abc123","origin":"https://github.com","crossOrigin":false}"#;
-        let assertion_no_uv = sign_assertion(&record, 0, &b64url_encode(client_data), false).unwrap();
+        let client_data = br#"{"type":"webauthn.get","challenge":"YWJjMTIz","origin":"https://github.com","crossOrigin":false}"#;
+        let assertion_no_uv =
+            sign_assertion(&record, 1, &b64url_encode(client_data), false).unwrap();
         let auth_no_uv = b64url_decode(&assertion_no_uv.authenticator_data_b64url).unwrap();
-        assert_eq!(auth_no_uv[32], 0x19); // UV=0
+        assert_eq!(auth_no_uv[32], 0x01); // UP only, BE=0, BS=0, UV=0
+        assert_eq!(
+            u32::from_be_bytes(auth_no_uv[33..37].try_into().unwrap()),
+            1
+        );
 
-        let assertion_uv = sign_assertion(&record, 0, &b64url_encode(client_data), true).unwrap();
+        let assertion_uv = sign_assertion(&record, 2, &b64url_encode(client_data), true).unwrap();
         let auth_uv = b64url_decode(&assertion_uv.authenticator_data_b64url).unwrap();
-        assert_eq!(auth_uv[32], 0x1D); // UV=1 only when explicitly verified
+        assert_eq!(auth_uv[32], 0x05); // UP|UV, BE=0, BS=0
+        assert_eq!(u32::from_be_bytes(auth_uv[33..37].try_into().unwrap()), 2);
 
         // Verify signature
         let signing_key = SigningKey::from_slice(&record.private_key_bytes).unwrap();
@@ -430,23 +479,67 @@ mod tests {
         verifying_key.verify(&signed_payload, &der_sig).unwrap();
 
         // Full Mozilla PSL rejects blogspot.com, myshopify.com, github.io, co.uk, com, IP literals
-        for bad_rp in ["com", "com.", "co.uk", "github.io", "blogspot.com", "myshopify.com", "127.0.0.1"] {
-            assert!(!is_valid_rp_id(bad_rp), "Expected PSL rejection for {bad_rp}");
+        for bad_rp in [
+            "com",
+            "com.",
+            "co.uk",
+            "github.io",
+            "blogspot.com",
+            "myshopify.com",
+            "127.0.0.1",
+        ] {
+            assert!(
+                !is_valid_rp_id(bad_rp),
+                "Expected PSL rejection for {bad_rp}"
+            );
         }
-        assert!(is_valid_rp_for_host("myblog.blogspot.com", "myblog.blogspot.com"));
+        assert!(is_valid_rp_for_host(
+            "myblog.blogspot.com",
+            "myblog.blogspot.com"
+        ));
         assert!(!is_valid_rp_for_host("blogspot.com", "evil.blogspot.com"));
         assert!(is_valid_rp_for_host("github.com", "gist.github.com"));
         assert!(is_valid_rp_for_host("localhost", "localhost"));
 
-        // Crafted origins must fail
+        // Crafted origins must fail (S9)
         for bad_origin in [
             "https://evil.com",
             "https://evil.com?.github.com",
             "https://github.com:443@evil.com",
             "http://localhost.github.com",
+            "https://github.com/login",
+            "https://github.com:0",
+            "https://github.com:+443",
+            "https://github.com:0443",
+            "https://github.com:99999",
+            "https://GITHUB.COM",
+            "HTTPS://github.com",
+            "https://gіthub.com", // Cyrillic homoglyph
         ] {
-            let payload = format!(r#"{{"type":"webauthn.get","challenge":"abc123","origin":"{bad_origin}"}}"#);
-            assert!(sign_assertion(&record, 0, &b64url_encode(payload.as_bytes()), false).is_err());
+            let payload = format!(
+                r#"{{"type":"webauthn.get","challenge":"YWJjMTIz","origin":"{bad_origin}"}}"#
+            );
+            assert!(
+                sign_assertion(&record, 1, &b64url_encode(payload.as_bytes()), false).is_err(),
+                "Expected rejection for origin {bad_origin}"
+            );
+        }
+
+        // Valid port & localhost port accepted
+        let with_port = br#"{"type":"webauthn.get","challenge":"YWJjMTIz","origin":"https://github.com:8443","crossOrigin":false}"#;
+        assert!(sign_assertion(&record, 1, &b64url_encode(with_port), false).is_ok());
+
+        // Malformed clientDataJSON / non-boolean crossOrigin / invalid challenge rejected
+        for bad_cd in [
+            "[]",
+            r#"{"type":"webauthn.get","challenge":"YWJjMTIz","origin":"https://github.com","crossOrigin":"false"}"#,
+            r#"{"type":"webauthn.get","challenge":"abc123","origin":"https://github.com"}"#,
+            r#"{"type":"webauthn.create","challenge":"YWJjMTIz","origin":"https://github.com"}"#,
+        ] {
+            assert!(
+                sign_assertion(&record, 1, &b64url_encode(bad_cd.as_bytes()), false).is_err(),
+                "Expected rejection for clientDataJSON {bad_cd}"
+            );
         }
     }
 }

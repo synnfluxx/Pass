@@ -11,6 +11,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  server-test:
+    name: Server Test & Build (Go)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Vet & Race Test
+        working-directory: server
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Verify static Linux build & backup script
+        working-directory: server
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/pass-sync ./cmd/pass-sync
+          bash -n scripts/backup.sh
+
   build-and-test:
     name: Test & Build (macOS arm64)
     runs-on: macos-15
@@ -19,31 +45,80 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Go (for live e2e_sync test)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
 
-      - name: Run Rust unit & E2E tests
-        run: cargo test --manifest-path core/Cargo.toml
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
 
-      - name: Validate extension scripts
+      - name: Lint Rust with Clippy (-D warnings)
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust unit & E2E tests
+        run: cargo test --locked --manifest-path core/Cargo.toml
+
+      - name: Security & release hygiene checks
+        run: |
+          # Reject tracked secret/vault/backup/dump artifacts
+          BAD_FILES="$(git ls-files '*.passvault' '*.passvault.bak' '*.p12' '*.pem' '*.cer' '*.mobileprovision' 'pass-export-*.json' 'output.xml')"
+          if [ -n "$BAD_FILES" ]; then
+            echo "Forbidden secret/vault artifacts tracked in git:" >&2
+            echo "$BAD_FILES" >&2
+            exit 1
+          fi
+
+          # Validate entitlements plists and verify Safari temp exception stays scoped strictly to /Library/Application Support/Pass/
+          for ent in \
+            macos/Pass/Pass.entitlements \
+            macos/PassAutoFill/PassAutoFill.entitlements \
+            macos/PassSafariExtension/PassSafariExtension.entitlements; do
+            plutil -lint "$ent"
+          done
+          python3 -c '
+          import plistlib, pathlib
+          p = plistlib.loads(pathlib.Path("macos/PassSafariExtension/PassSafariExtension.entitlements").read_bytes())
+          paths = p.get("com.apple.security.temporary-exception.files.home-relative-path.read-write", [])
+          assert paths == ["/Library/Application Support/Pass/"], f"Unexpected Safari path scope: {paths}"
+          '
+
+      - name: Validate extension scripts, manifest & icons
         run: |
           for f in extension/*.js; do
             node --check "$f"
           done
-          python3 -m json.tool extension/manifest.json >/dev/null
+          python3 -c '
+          import json, pathlib
+          m = json.loads(pathlib.Path("extension/manifest.json").read_text(encoding="utf-8"))
+          assert "clipboardWrite" not in m.get("permissions", []), "clipboardWrite must not be requested"
+          '
+          for size in 16 32 48 128; do
+            test -s "extension/icons/icon-${size}.png"
+          done
 
       - name: Build Rust static library & UniFFI Swift bindings
         run: ./scripts/build_rust.sh
 
-      - name: Build pass-nmh release binary
-        run: cargo build --release --manifest-path core/Cargo.toml --bin pass-nmh
+      - name: Build pass-nmh release binary & verify permissions
+        run: |
+          cargo build --locked --release --manifest-path core/Cargo.toml --bin pass-nmh
+          chmod 0755 core/target/release/pass-nmh
+          PERM="$(stat -f '%Lp' core/target/release/pass-nmh)"
+          test "$PERM" = "755" || { echo "Unexpected pass-nmh permissions: $PERM" >&2; exit 1; }
 
-      - name: Build Pass.app & PassSafariExtension (Release)
+      - name: Build Pass.app, PassSafariExtension & PassAutoFill (Release)
         run: |
           xcodebuild \
             -project macos/Pass.xcodeproj \
@@ -52,3 +127,60 @@ jobs:
             -derivedDataPath macos/build \
             CODE_SIGNING_ALLOWED=NO \
             build
+          xcodebuild \
+            -project macos/Pass.xcodeproj \
+            -target PassAutoFill \
+            -configuration Release \
+            SYMROOT="$PWD/macos/build/AutoFillCheck" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+  android-build:
+    name: Test & Build Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Rust & Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.0 build-tools;37.0.0 ndk;28.2.13676358'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android unit tests & assemble Debug APK
+        working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload Android Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pass-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

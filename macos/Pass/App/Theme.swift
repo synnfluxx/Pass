@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 enum Theme {
+    static let topBarHeight: CGFloat = 38
+
     private static func dynamic(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(nsColor: dynamicNS(light: light, dark: dark, lightAlpha: lightAlpha, darkAlpha: darkAlpha))
     }

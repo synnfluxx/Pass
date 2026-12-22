@@ -7,10 +7,15 @@ private final class ProfileSession {
     var lastUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     var lastWall: Date = Date()
 
-    func enforceLockState(timeout: TimeInterval) {
+    func enforceLockState(timeout: TimeInterval?) {
         guard let h = handle else { return }
-        let expired = (ProcessInfo.processInfo.systemUptime - lastUptime >= timeout)
-            || (Date().timeIntervalSince(lastWall) >= timeout)
+        let expired: Bool
+        if let timeout {
+            expired = (ProcessInfo.processInfo.systemUptime - lastUptime >= timeout)
+                || (Date().timeIntervalSince(lastWall) >= timeout)
+        } else {
+            expired = false
+        }
         if expired || !h.isUnlocked() {
             lock()
         }
@@ -33,7 +38,11 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
     private let lock = NSLock()
     private let workQueue = DispatchQueue(label: "dev.mxwq.pass.safari-handler", qos: .userInitiated)
     private var sessions: [String: ProfileSession] = [:]
-    private let idleTimeout: TimeInterval = 15 * 60
+
+    private var currentIdleTimeout: TimeInterval? {
+        let mins = VaultConfig.readSharedAutoLockMinutes(defaultMinutes: 10)
+        return mins > 0 ? TimeInterval(mins * 60) : nil
+    }
 
     private init() {
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -41,14 +50,14 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            self?.lockAll()
+            self?.workQueue.async { self?.lockAll() }
         }
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.screenIsLocked"),
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            self?.lockAll()
+            self?.workQueue.async { self?.lockAll() }
         }
     }
 
@@ -59,6 +68,9 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
         }
         sessions.removeAll()
         lock.unlock()
+        Task { @MainActor in
+            SecureClipboard.shared.clearImmediatelyIfOwned()
+        }
     }
 
     func processAsync(profileKey: String, message: [String: Any], completion: @escaping ([String: Any]) -> Void) {
@@ -102,14 +114,15 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
     private func handleTouchIDUnlock(profileKey: String) async -> [String: Any] {
         let path = VaultConfig.sharedVaultPath
         do {
-            let keyData = try await KeychainService.shared.loadBiometricKey(reason: "Unlock Pass in Safari")
+            var keyData = try await KeychainService.shared.loadBiometricKey(reason: "Unlock Pass in Safari")
+            defer { KeychainService.zeroize(&keyData) }
             let opened = try VaultHandle.openWithKey(path: path, rawKey: keyData)
-            lock.lock()
-            let session = sessionLocked(for: profileKey)
-            session.lock()
-            session.handle = opened
-            session.touch()
-            lock.unlock()
+            lock.withLock {
+                let session = sessionLocked(for: profileKey)
+                session.lock()
+                session.handle = opened
+                session.touch()
+            }
             return ok(["unlocked": true])
         } catch KeychainError.canceled {
             return err("Touch ID canceled")
@@ -124,7 +137,7 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
 
     private func sessionLocked(for profileKey: String) -> ProfileSession {
         if let existing = sessions[profileKey] {
-            existing.enforceLockState(timeout: idleTimeout)
+            existing.enforceLockState(timeout: currentIdleTimeout)
             return existing
         }
         let created = ProfileSession()
@@ -139,6 +152,9 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
         if action == "unlock" {
             guard let pw = message["master_password"] as? String, !pw.isEmpty else {
                 return err("Missing master_password")
+            }
+            guard pw.utf8.count <= 1024 else {
+                return err("Master password exceeds maximum length")
             }
             do {
                 let opened = try VaultHandle.openWithPassword(path: path, masterPassword: pw)
@@ -171,8 +187,66 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
             ])
 
         case "lock":
-            session.lock()
+            // Global atomic lock: bumps shared lock epoch so Pass.app and all extensions lock too.
+            let handleToLock = session.handle
+            session.handle = nil
+            Task { @MainActor in
+                SecureClipboard.shared.clearImmediatelyIfOwned()
+            }
+            if let handleToLock {
+                do {
+                    try handleToLock.lockAllSessions()
+                } catch {
+                    return err("Locked locally, failed to bump global lock epoch: \(error.localizedDescription)")
+                }
+            }
             return ok(["unlocked": false])
+
+        case "copy_secret":
+            guard let handle = session.handle else { return err("Vault is locked") }
+            guard let entryID = message["entry_id"] as? String, entryID.count <= 64 else {
+                return err("Invalid entry_id")
+            }
+            let field = message["field"] as? String ?? ""
+            guard field == "username" || field == "totp" else {
+                return err("Unsupported copy field (only username or totp allowed)")
+            }
+            do {
+                if field == "totp" {
+                    let totp = try handle.getEntryTotp(id: entryID)
+                    session.touch()
+                    let code = totp.code
+                    Task { @MainActor in
+                        SecureClipboard.shared.copy(code, sensitive: true, clearAfter: 30)
+                    }
+                    return ok([
+                        "copied": true,
+                        "field": "totp",
+                        "remaining_seconds": totp.remainingSeconds,
+                        "clears_in_seconds": 30,
+                    ])
+                } else {
+                    let summary = try handle.getEntrySummary(id: entryID)
+                    session.touch()
+                    let username = summary.username
+                    Task { @MainActor in
+                        SecureClipboard.shared.copy(username, sensitive: false, clearAfter: 0)
+                    }
+                    return ok([
+                        "copied": true,
+                        "field": "username",
+                    ])
+                }
+            } catch PassError.Locked {
+                session.lock()
+                return err("Vault is locked")
+            } catch PassError.EntryNotFound {
+                return err("Entry not found")
+            } catch PassError.InvalidTotp(let msg) {
+                return err(msg)
+            } catch {
+                return err("Failed to copy field")
+            }
 
         case "list":
             guard let handle = session.handle else { return err("Vault is locked") }
@@ -216,17 +290,17 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
                 return err("Invalid entry_id")
             }
             do {
-                let e = try handle.getEntry(id: entryID)
+                let summary = try handle.getEntrySummary(id: entryID)
+                let secret = try handle.getEntrySecret(id: entryID)
                 session.touch()
                 var data: [String: Any] = [
-                    "id": e.id,
-                    "title": e.title,
-                    "username": e.username,
-                    "password": e.password,
-                    "website": e.website,
+                    "id": summary.id,
+                    "title": summary.title,
+                    "username": secret.username,
+                    "password": secret.password,
+                    "website": summary.website,
                 ]
-                if !e.totpSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   let totp = try? generateTotp(secretOrUri: e.totpSecret) {
+                if summary.hasTotp, let totp = try? handle.getEntryTotp(id: entryID) {
                     data["totp"] = [
                         "code": totp.code,
                         "remaining_seconds": totp.remainingSeconds,
@@ -269,6 +343,15 @@ private final class SafariVaultSessionManager: @unchecked Sendable {
             } catch {
                 return err("Failed to list passkeys")
             }
+
+        case "passkey_validate_rp":
+            guard session.handle != nil else { return err("Vault is locked") }
+            let rpID = (message["rp_id"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let originHost = (message["origin_host"] as? String ?? rpID).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !rpID.isEmpty, rpID.count <= 253, validatePasskeyRpId(rpId: rpID, host: originHost) else {
+                return err("Invalid rp_id (PSL rejected)")
+            }
+            return ok(["valid": true, "rp_id": rpID])
 
         case "passkey_find":
             guard let handle = session.handle else { return err("Vault is locked") }

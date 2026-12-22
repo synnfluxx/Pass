@@ -23,6 +23,7 @@
 		B00100140000000000000001 /* EntryEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100140000000000000001 /* EntryEditorView.swift */; };
 		B00100170000000000000001 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100170000000000000001 /* AppSettings.swift */; };
 		B00100180000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100180000000000000001 /* SettingsView.swift */; };
+		B00100210000000000000001 /* SyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100210000000000000001 /* SyncService.swift */; };
 		B00100150000000000000001 /* PassAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = P00200010000000000000001 /* PassAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B00100160000000000000001 /* PassSafariExtension.appex in Embed Safari Extension */ = {isa = PBXBuildFile; fileRef = P00300010000000000000001 /* PassSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B00100190000000000000001 /* libpass_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F00100190000000000000001 /* libpass_core.a */; };
@@ -38,6 +39,7 @@
 		B00300020000000000000001 /* VaultConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100050000000000000001 /* VaultConfig.swift */; };
 		B00300030000000000000001 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00300010000000000000001 /* SafariWebExtensionHandler.swift */; };
 		B00300050000000000000001 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100060000000000000001 /* KeychainService.swift */; };
+		B00300060000000000000001 /* SecureClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100070000000000000001 /* SecureClipboard.swift */; };
 		B00300040000000000000001 /* libpass_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F00100190000000000000001 /* libpass_core.a */; };
 		B00300110000000000000001 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = F00400010000000000000001 /* manifest.json */; };
 		B00300120000000000000001 /* background.js in Resources */ = {isa = PBXBuildFile; fileRef = F00400020000000000000001 /* background.js */; };
@@ -112,6 +114,7 @@
 		F00100180000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F00100190000000000000001 /* libpass_core.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libpass_core.a; sourceTree = "<group>"; };
 		F00100200000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F00100210000000000000001 /* SyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncService.swift; sourceTree = "<group>"; };
 
 		F00200010000000000000001 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
 		F00200020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -190,6 +193,7 @@
 				F00100090000000000000001 /* GlobalHotkey.swift */,
 				F00100100000000000000001 /* VaultStore.swift */,
 				F00100170000000000000001 /* AppSettings.swift */,
+				F00100210000000000000001 /* SyncService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -321,6 +325,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = L00300010000000000000001 /* Build configuration list for PBXNativeTarget "PassSafariExtension" */;
 			buildPhases = (
+				H00300010000000000000001 /* Build Rust Core */,
 				S00300010000000000000001 /* Sources */,
 				K00300010000000000000001 /* Frameworks */,
 				R00300010000000000000001 /* Resources */,
@@ -390,6 +395,33 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		H00300010000000000000001 /* Build Rust Core */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../core/Cargo.toml",
+				"$(SRCROOT)/../core/Cargo.lock",
+			);
+			name = "Build Rust Core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Generated/libpass_core.a",
+				"$(SRCROOT)/Generated/pass_core.swift",
+				"$(SRCROOT)/Generated/include/pass_coreFFI.h",
+				"$(SRCROOT)/Generated/include/module.modulemap",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nif [ ! -f \"$SRCROOT/Generated/libpass_core.a\" ] || [ ! -f \"$SRCROOT/Generated/pass_core.swift\" ]; then\n  \"$SRCROOT/../scripts/build_rust.sh\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		S00100010000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -411,6 +443,7 @@
 				B00100140000000000000001 /* EntryEditorView.swift in Sources */,
 				B00100170000000000000001 /* AppSettings.swift in Sources */,
 				B00100180000000000000001 /* SettingsView.swift in Sources */,
+				B00100210000000000000001 /* SyncService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -432,6 +465,7 @@
 				B00300010000000000000001 /* pass_core.swift in Sources */,
 				B00300020000000000000001 /* VaultConfig.swift in Sources */,
 				B00300050000000000000001 /* KeychainService.swift in Sources */,
+				B00300060000000000000001 /* SecureClipboard.swift in Sources */,
 				B00300030000000000000001 /* SafariWebExtensionHandler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

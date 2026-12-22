@@ -4,6 +4,11 @@ struct SettingsView: View {
     @Bindable var settings = AppSettings.shared
     @Bindable var store: VaultStore
 
+    @State private var showTouchIDConfirm = false
+    @State private var touchIDPassword = ""
+    @State private var touchIDError: String?
+    @State private var isEnablingTouchID = false
+
     @State private var showPasswordChange = false
     @State private var currentPassword = ""
     @State private var newPassword = ""
@@ -14,8 +19,20 @@ struct SettingsView: View {
     @State private var showJsonExportPrompt = false
     @State private var exportPassword = ""
     @State private var exportError: String?
+    @State private var pendingRestoreBytes: Data? = nil
+    @State private var restorePassword = ""
+    @State private var restoreStatusMessage: String? = nil
+    @State private var restoreIsError = false
+    @State private var isRestoringBackup = false
     @State private var importStatusMessage: String?
     @State private var importIsError = false
+
+    @State private var syncURLDraft = AppSettings.shared.syncServerURL
+    @State private var syncTokenDraft = ""
+    @State private var syncConfigError: String?
+    @State private var syncRotationPassword = ""
+    @State private var syncRotationError: String?
+    @State private var isCompletingRotation = false
 
     private let clipboardOptions: [(label: String, value: Int)] = [
         ("10s", 10),
@@ -36,36 +53,20 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear
-                .frame(height: 28)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
                 // Header
                 HStack(alignment: .center, spacing: 12) {
-                    Button {
-                        store.isShowingSettings = false
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(width: 32, height: 32)
-                            .background(Theme.bgInput)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Theme.borderInput, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.escape, modifiers: [])
-                    .help("Back (Esc)")
-
                     Text("Settings")
                         .font(.system(size: 30, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
 
                     Spacer()
+                }
+
+                // SYNC
+                section("SYNC") {
+                    syncSectionContent
                 }
 
                 // CLIPBOARD
@@ -168,6 +169,12 @@ struct SettingsView: View {
                     }
 
                     toggleRow(
+                        title: "Hide scroll bars",
+                        subtitle: "Hide scroll bar indicators across all lists and views",
+                        isOn: $settings.hideScrollBars
+                    )
+
+                    toggleRow(
                         title: "Highlight digits in passwords",
                         subtitle: "Color numbers with your accent color to distinguish 0/O and 1/l",
                         isOn: $settings.highlightPasswordDigits
@@ -199,35 +206,111 @@ struct SettingsView: View {
                 // SECURITY
                 section("SECURITY") {
                     if store.canUseTouchID {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Touch ID Unlock")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(Theme.textPrimary)
-                                Text(
-                                    !store.biometryEnabled
-                                        ? "Store derived key in macOS Keychain for biometric unlock"
-                                        : (store.biometryHardwareBacked
-                                            ? "Protected by hardware Data Protection Keychain ACL"
-                                            : "Stored in Login Keychain (unsigned local build — sign in Xcode for hardware ACL)")
-                                )
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Theme.textMuted)
-                            }
-                            Spacer()
-                            Toggle(
-                                "",
-                                isOn: Binding(
-                                    get: { store.biometryEnabled },
-                                    set: { newValue in
-                                        if newValue != store.biometryEnabled {
-                                            store.toggleTouchID()
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Touch ID Unlock")
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(Theme.textPrimary)
+                                    Text(
+                                        store.biometryEnabled
+                                            ? (store.biometryStatusNote ?? "Protected by hardware Data Protection Keychain ACL")
+                                            : (store.biometryStatusNote ?? "Store derived key in hardware Data Protection Keychain")
+                                    )
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Theme.textMuted)
+                                }
+                                Spacer()
+                                Toggle(
+                                    "",
+                                    isOn: Binding(
+                                        get: { store.biometryEnabled || showTouchIDConfirm },
+                                        set: { newValue in
+                                            if !newValue {
+                                                showTouchIDConfirm = false
+                                                touchIDPassword = ""
+                                                touchIDError = nil
+                                                if store.biometryEnabled {
+                                                    store.disableTouchID()
+                                                }
+                                            } else if !store.biometryEnabled {
+                                                touchIDPassword = ""
+                                                touchIDError = nil
+                                                showTouchIDConfirm = true
+                                            }
                                         }
-                                    }
+                                    )
                                 )
-                            )
-                            .toggleStyle(.switch)
-                            .labelsHidden()
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                            }
+
+                            if showTouchIDConfirm && !store.biometryEnabled {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    SecureField("Confirm master password to enable Touch ID", text: $touchIDPassword)
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Theme.textPrimary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .background(Theme.bgInput)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7)
+                                                .stroke(Theme.borderSubtle, lineWidth: 1)
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: 7))
+
+                                    if let touchIDError {
+                                        Text(touchIDError)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(Color(nsColor: .systemRed))
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            guard !isEnablingTouchID, !touchIDPassword.isEmpty else { return }
+                                            isEnablingTouchID = true
+                                            touchIDError = nil
+                                            let pw = touchIDPassword
+                                            store.enableTouchID(currentPassword: pw) { result in
+                                                isEnablingTouchID = false
+                                                switch result {
+                                                case .success:
+                                                    touchIDPassword = ""
+                                                    showTouchIDConfirm = false
+                                                case .failure(let err):
+                                                    touchIDError = err.localizedDescription
+                                                }
+                                            }
+                                        } label: {
+                                            Text(isEnablingTouchID ? "Enabling…" : "Enable Touch ID")
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(Theme.textOnLight)
+                                                .padding(.horizontal, 14)
+                                                .frame(height: 30)
+                                                .background(Theme.bgButtonPrimary)
+                                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(isEnablingTouchID || touchIDPassword.isEmpty)
+
+                                        Button {
+                                            touchIDPassword = ""
+                                            touchIDError = nil
+                                            showTouchIDConfirm = false
+                                        } label: {
+                                            Text("Cancel")
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(Theme.textSecondary)
+                                                .padding(.horizontal, 12)
+                                                .frame(height: 30)
+                                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.borderSubtle, lineWidth: 1))
+                                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -335,6 +418,44 @@ struct SettingsView: View {
                             .buttonStyle(.plain)
 
                             Button {
+                                restoreStatusMessage = nil
+                                restoreIsError = false
+                                pendingRestoreBytes = nil
+                                restorePassword = ""
+                                isRestoringBackup = true
+                                store.restoreOrMergeBackup { result in
+                                    isRestoringBackup = false
+                                    switch result {
+                                    case .merged(let count):
+                                        restoreIsError = false
+                                        restoreStatusMessage = count == 0
+                                            ? "Backup already matches your current vault."
+                                            : "Merged \(count) change\(count == 1 ? "" : "s") from encrypted backup."
+                                    case .needsPassword(let bytes):
+                                        pendingRestoreBytes = bytes
+                                        restoreIsError = false
+                                        restoreStatusMessage = "This backup uses a different master password or key. Enter its password to merge:"
+                                    case .cancelled:
+                                        break
+                                    case .failed(let msg):
+                                        restoreIsError = true
+                                        restoreStatusMessage = msg
+                                    }
+                                }
+                            } label: {
+                                Text(isRestoringBackup ? "Merging…" : "Restore / Merge Backup…")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 32)
+                                    .background(Theme.bgInput)
+                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.borderInput, lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isRestoringBackup)
+
+                            Button {
                                 showJsonExportPrompt.toggle()
                                 exportError = nil
                             } label: {
@@ -348,6 +469,58 @@ struct SettingsView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                    }
+
+                    if let restoreStatusMessage {
+                        Text(restoreStatusMessage)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(restoreIsError ? Theme.danger : Theme.success)
+                    }
+
+                    if let pendingBytes = pendingRestoreBytes {
+                        HStack(spacing: 8) {
+                            SecureField("Backup master password", text: $restorePassword)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13, design: .monospaced))
+                                .padding(9)
+                                .background(Theme.bgInput)
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.borderInput, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+
+                            Button(isRestoringBackup ? "Merging…" : "Merge") {
+                                let pw = restorePassword
+                                restorePassword = ""
+                                isRestoringBackup = true
+                                store.mergeEncryptedBackupData(pendingBytes, password: pw) { result in
+                                    isRestoringBackup = false
+                                    switch result {
+                                    case .merged(let count):
+                                        pendingRestoreBytes = nil
+                                        restoreIsError = false
+                                        restoreStatusMessage = count == 0
+                                            ? "Backup already matches your current vault."
+                                            : "Merged \(count) change\(count == 1 ? "" : "s") from encrypted backup."
+                                    case .needsPassword:
+                                        restoreIsError = true
+                                        restoreStatusMessage = "Wrong backup master password."
+                                    case .cancelled:
+                                        pendingRestoreBytes = nil
+                                    case .failed(let msg):
+                                        restoreIsError = true
+                                        restoreStatusMessage = msg
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.textOnLight)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
+                            .background(Theme.bgButtonPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .disabled(isRestoringBackup || restorePassword.isEmpty)
+                        }
+                        .frame(maxWidth: 380)
                     }
 
                     if let importStatusMessage {
@@ -472,7 +645,7 @@ struct SettingsView: View {
                         .padding(.top, 4)
                     }
 
-                    Text("Automatic rolling backup (.bak) is kept alongside your vault file on every save.")
+                    Text("Automatic backups are not kept. Use Export Encrypted Backup regularly to back up your vault.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -512,15 +685,262 @@ struct SettingsView: View {
             .padding(.bottom, 48)
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
+            .background(ScrollViewIndicatorHider(hidden: settings.hideScrollBars))
             }
+            .scrollIndicators(settings.hideScrollBars ? .hidden : .automatic)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bgDetail)
+        .onAppear {
+            store.refreshSyncConfigState()
+            if syncURLDraft.isEmpty {
+                syncURLDraft = settings.syncServerURL
+            }
+        }
         .onDisappear {
             currentPassword = ""
             newPassword = ""
             confirmNewPassword = ""
             exportPassword = ""
+            syncTokenDraft = ""
+            syncRotationPassword = ""
+        }
+    }
+
+    @ViewBuilder
+    private var syncSectionContent: some View {
+        if store.isSyncConfigured {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
+                    Circle()
+                        .fill(syncStatusDotColor)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(settings.syncServerURL)
+                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Theme.textPrimary)
+                            .textSelection(.enabled)
+                        Text(syncStatusSubtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(syncStatusSubtitleColor)
+                    }
+                    Spacer()
+                }
+
+                if store.syncNeedsNewPassword != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Master password was changed on another device. Enter the new master password to merge your local changes and switch to the new key:")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.warning)
+
+                        SecureField("New master password", text: $syncRotationPassword)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.textPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(Theme.bgInput)
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.borderInput, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .frame(maxWidth: 340)
+                            .onSubmit { submitSyncPasswordRotation() }
+
+                        if let syncRotationError {
+                            Text(syncRotationError)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.danger)
+                        }
+
+                        Button {
+                            submitSyncPasswordRotation()
+                        } label: {
+                            Text(isCompletingRotation ? "Updating…" : "Adopt New Password & Sync")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Theme.textOnLight)
+                                .padding(.horizontal, 14)
+                                .frame(height: 30)
+                                .background(Theme.bgButtonPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isCompletingRotation || syncRotationPassword.isEmpty)
+                    }
+                    .padding(12)
+                    .background(Theme.bgInput.opacity(0.6))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.warning.opacity(0.4), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        store.syncNow(manual: true)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text(store.isSyncing ? "Syncing…" : "Sync Now")
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .foregroundStyle(Theme.textOnLight)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(Theme.bgButtonPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isSyncing)
+
+                    Button {
+                        store.disconnectSync()
+                        syncURLDraft = ""
+                        syncTokenDraft = ""
+                        syncConfigError = nil
+                        syncRotationPassword = ""
+                        syncRotationError = nil
+                    } label: {
+                        Text("Disconnect")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Theme.danger)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.danger.opacity(0.35), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Connect to your encrypted sync server (HTTPS only). The server stores an opaque encrypted blob and never sees your passwords.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textMuted)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Server URL")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                    TextField("https://twoogether.duckdns.org/pass-sync", text: $syncURLDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(Theme.bgInput)
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.borderInput, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .frame(maxWidth: 420)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Device Token")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                    SecureField("ps_…", text: $syncTokenDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(Theme.bgInput)
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.borderInput, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .onSubmit { connectSyncServer() }
+                }
+                .frame(maxWidth: 420)
+
+                if let syncConfigError {
+                    Text(syncConfigError)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.danger)
+                }
+
+                Button {
+                    connectSyncServer()
+                } label: {
+                    Text("Connect & Sync")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Theme.textOnLight)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(Theme.bgButtonPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .disabled(
+                    syncURLDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || syncTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        }
+    }
+
+    private var syncStatusDotColor: Color {
+        if store.syncUnauthorized || (store.syncErrorMessage != nil && store.syncNeedsNewPassword == nil) {
+            return Theme.danger
+        }
+        if store.syncNeedsNewPassword != nil {
+            return Theme.warning
+        }
+        if store.isSyncing {
+            return settings.accentColor
+        }
+        return Theme.success
+    }
+
+    private var syncStatusSubtitle: String {
+        if store.isSyncing {
+            return "Syncing…"
+        }
+        if let err = store.syncErrorMessage {
+            return err
+        }
+        if let last = store.syncLastSyncedAt {
+            let f = RelativeDateTimeFormatter()
+            f.unitsStyle = .short
+            return "Last synced \(f.localizedString(for: last, relativeTo: Date()))"
+        }
+        return "Connected — ready to sync"
+    }
+
+    private var syncStatusSubtitleColor: Color {
+        if store.syncUnauthorized || (store.syncErrorMessage != nil && store.syncNeedsNewPassword == nil) {
+            return Theme.danger
+        }
+        if store.syncNeedsNewPassword != nil {
+            return Theme.warning
+        }
+        return Theme.textMuted
+    }
+
+    private func connectSyncServer() {
+        syncConfigError = nil
+        let url = syncURLDraft
+        let tok = syncTokenDraft
+        store.configureSync(serverURL: url, token: tok) { result in
+            switch result {
+            case .success:
+                syncTokenDraft = ""
+                syncConfigError = nil
+            case .failure(let err):
+                syncConfigError = err.localizedDescription
+            }
+        }
+    }
+
+    private func submitSyncPasswordRotation() {
+        guard !isCompletingRotation, !syncRotationPassword.isEmpty else { return }
+        isCompletingRotation = true
+        syncRotationError = nil
+        let pw = syncRotationPassword
+        store.completeSyncPasswordRotation(newPassword: pw) { result in
+            isCompletingRotation = false
+            switch result {
+            case .success:
+                syncRotationPassword = ""
+                syncRotationError = nil
+            case .failure(let err):
+                syncRotationError = err.localizedDescription
+            }
         }
     }
 

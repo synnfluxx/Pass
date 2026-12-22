@@ -1,0 +1,97 @@
+name: Deploy Sync Server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/deploy-server.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-pass-sync-server
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test Server
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Vet & Race Test
+        working-directory: server
+        run: |
+          go vet ./...
+          go test -race ./...
+
+  deploy:
+    name: Deploy to VPS
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate SSH deploy secret
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "DEPLOY_SSH_KEY secret is not configured in GitHub repository Settings -> Secrets -> Actions." >&2
+            exit 1
+          fi
+
+      - name: Deploy server/ via SSH & docker compose
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '177.202.89.117' }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/opt/pass-sync' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          CADDY_NETWORK: ${{ secrets.CADDY_NETWORK || 'twogether_default' }}
+        run: |
+          set -euo pipefail
+          SSH_DIR="$HOME/.ssh"
+          mkdir -p "$SSH_DIR"
+          chmod 700 "$SSH_DIR"
+
+          KEY_FILE="$SSH_DIR/deploy_key"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          ssh-keyscan -p "$DEPLOY_SSH_PORT" -H "$DEPLOY_HOST" >> "$SSH_DIR/known_hosts" 2>/dev/null
+          SSH_OPTS="-i $KEY_FILE -p $DEPLOY_SSH_PORT -o StrictHostKeyChecking=yes -o BatchMode=yes"
+
+          # Create target directory without touching any existing Docker containers or backups
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_PATH}/backups' && chown 65532:65532 '${DEPLOY_PATH}/backups' && chmod 700 '${DEPLOY_PATH}/backups'"
+
+          # Sync server/ sources while preserving backups/
+          rsync -az --delete --exclude 'backups/' -e "ssh $SSH_OPTS" server/ "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/"
+
+          # Rebuild and restart ONLY the pass-sync container and verify healthcheck
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s <<EOF
+          set -euo pipefail
+          cd "${DEPLOY_PATH}"
+          chmod +x scripts/backup.sh
+          CADDY_NETWORK="${CADDY_NETWORK}" docker compose up -d --build --remove-orphans
+          for i in \$(seq 1 15); do
+            if docker exec pass-sync /pass-sync healthcheck >/dev/null 2>&1; then
+              echo "pass-sync is healthy."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "pass-sync failed healthcheck after deploy" >&2
+          docker logs --tail 40 pass-sync >&2 || true
+          exit 1
+          EOF

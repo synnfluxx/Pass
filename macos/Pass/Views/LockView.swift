@@ -7,7 +7,7 @@ struct LockView: View {
     @State private var password = ""
     @State private var confirmPassword = ""
     @State private var enableTouchID = true
-    @State private var seedSamples = true
+    @State private var seedSamples = false
     @FocusState private var isPasswordFocused: Bool
 
     var body: some View {

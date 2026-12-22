@@ -4,6 +4,10 @@
 <dict>
     <key>com.apple.security.app-sandbox</key>
     <true/>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)dev.mxwq.pass</string>
+    </array>
     <!-- Allows local Safari Web Extension to share ~/Library/Application Support/Pass/vault.passvault without paid App Groups -->
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
     <array>

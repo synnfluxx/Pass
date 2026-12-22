@@ -1,35 +1,45 @@
+import AppKit
 import SwiftUI
 
 struct MainView: View {
     @Bindable var store: VaultStore
+    private let settings = AppSettings.shared
     @FocusState private var searchFocused: Bool
     @FocusState private var folderInputFocused: Bool
     @State private var folderDraft = ""
     @State private var renamingFolder: String? = nil
     @State private var creatingSubfolderParent: String? = nil
     @State private var isRootDropTargeted = false
+    @State private var entryPendingDelete: VaultEntry? = nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Group {
-                if store.isShowingSettings {
-                    SettingsView(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Theme.bgDetail)
-                } else {
-                    HStack(spacing: 0) {
-                        sidebar
-                            .frame(width: 264)
-                            .background(Theme.bgSidebar)
+            VStack(spacing: 0) {
+                topBar
 
-                        Rectangle()
-                            .fill(Theme.borderSubtle)
-                            .frame(width: 1)
-                            .ignoresSafeArea()
+                Rectangle()
+                    .fill(Theme.borderSubtle)
+                    .frame(height: 1)
 
-                        detailArea
+                Group {
+                    if store.isShowingSettings {
+                        SettingsView(store: store)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Theme.bgDetail)
+                    } else {
+                        HStack(spacing: 0) {
+                            sidebar
+                                .frame(width: 264)
+                                .background(Theme.bgSidebar)
+
+                            Rectangle()
+                                .fill(Theme.borderSubtle)
+                                .frame(width: 1)
+
+                            detailArea
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Theme.bgDetail)
+                        }
                     }
                 }
             }
@@ -53,14 +63,162 @@ struct MainView: View {
         }
         .animation(.easeOut(duration: 0.18), value: store.toastMessage)
         .animation(.easeOut(duration: 0.18), value: store.isShowingSettings)
+        .alert(
+            "Delete \"\(entryPendingDelete?.title ?? "")\"?",
+            isPresented: Binding(
+                get: { entryPendingDelete != nil },
+                set: { if !$0 { entryPendingDelete = nil } }
+            )
+        ) {
+            Button("Cancel", role: .cancel) {
+                entryPendingDelete = nil
+            }
+            Button("Delete", role: .destructive) {
+                if let entry = entryPendingDelete {
+                    store.deleteEntry(id: entry.id)
+                }
+                entryPendingDelete = nil
+            }
+        } message: {
+            Text("This entry will be removed from your vault.")
+        }
+    }
+
+    private var topBarStatusText: String {
+        if store.isCreating {
+            return "New Entry"
+        }
+        if store.isEditing, let entry = store.selectedEntry {
+            return "Editing · \(entry.title)"
+        }
+        let query = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let total = store.entries.count
+        if !query.isEmpty {
+            return "\(store.filteredEntries.count) of \(total) \(total == 1 ? "entry" : "entries")"
+        }
+        return "\(total) \(total == 1 ? "entry" : "entries")"
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            if store.isShowingSettings {
+                TopBarButton(systemName: "chevron.left", title: "Back", help: "Back (Esc)") {
+                    store.isShowingSettings = false
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+
+                Text("Settings")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+            } else {
+                Text(topBarStatusText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 16)
+
+            HStack(spacing: 4) {
+                if !store.isShowingSettings && !store.isCreating && !store.isEditing,
+                   let entry = store.selectedEntry {
+                    TopBarButton(systemName: "pencil", title: "Edit", help: "Edit entry") {
+                        store.isEditing = true
+                    }
+
+                    TopBarButton(systemName: "doc.on.doc", title: "Copy", help: "Copy credentials") {
+                        store.copyAllCredentials(entryID: entry.id)
+                    }
+
+                    TopBarShareButton(help: "Share credentials") {
+                        store.credentialsShareText(entryID: entry.id)
+                    }
+
+                    TopBarButton(systemName: "trash", title: "Delete", isDestructive: true, help: "Delete entry") {
+                        entryPendingDelete = entry
+                    }
+
+                    topBarDivider
+                } else if !store.isShowingSettings && (store.isCreating || store.isEditing) {
+                    TopBarButton(systemName: "xmark", title: "Cancel", help: "Cancel (Esc)") {
+                        store.isEditing = false
+                        store.isCreating = false
+                    }
+
+                    topBarDivider
+                }
+
+                if store.isSyncConfigured {
+                    TopBarButton(
+                        systemName: store.syncNeedsNewPassword != nil || store.syncUnauthorized
+                            ? "exclamationmark.arrow.triangle.2.circlepath"
+                            : "arrow.triangle.2.circlepath",
+                        isActive: store.isSyncing,
+                        isDestructive: store.syncUnauthorized,
+                        help: store.syncNeedsNewPassword != nil
+                            ? "New master password required — open Settings"
+                            : (store.syncUnauthorized
+                                ? "Sync token revoked — open Settings"
+                                : (store.isSyncing ? "Syncing…" : "Sync Now"))
+                    ) {
+                        if store.syncNeedsNewPassword != nil || store.syncUnauthorized {
+                            store.openSettings()
+                        } else {
+                            store.syncNow(manual: true)
+                        }
+                    }
+                }
+
+                if store.canUseTouchID {
+                    TopBarButton(
+                        systemName: "touchid",
+                        isActive: store.biometryEnabled,
+                        help: store.biometryEnabled ? "Touch ID On (click to disable)" : "Touch ID Off (open settings)"
+                    ) {
+                        if store.biometryEnabled {
+                            store.disableTouchID()
+                        } else {
+                            store.openSettings()
+                        }
+                    }
+                }
+
+                TopBarButton(
+                    systemName: "gearshape",
+                    isActive: store.isShowingSettings,
+                    help: "Settings (⌘,)"
+                ) {
+                    if store.isShowingSettings {
+                        store.isShowingSettings = false
+                    } else {
+                        store.openSettings()
+                    }
+                }
+
+                TopBarButton(systemName: "lock", help: "Lock vault (⌘L)") {
+                    store.lock()
+                }
+            }
+        }
+        .padding(.leading, 82)
+        .padding(.trailing, 12)
+        .frame(height: Theme.topBarHeight)
+        .frame(maxWidth: .infinity)
+        .background {
+            Theme.bgSidebar
+            WindowDragArea()
+        }
+    }
+
+    private var topBarDivider: some View {
+        Rectangle()
+            .fill(Theme.borderSubtle)
+            .frame(width: 1, height: 14)
+            .padding(.horizontal, 4)
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            // Space for macOS traffic lights
-            Spacer()
-                .frame(height: 56)
-
             // Search bar + folder + add buttons
             HStack(spacing: 6) {
                 TextField("Search vault...", text: $store.searchQuery)
@@ -121,6 +279,7 @@ struct MainView: View {
                 .help("New entry (⌘N)")
             }
             .padding(.horizontal, 16)
+            .padding(.top, 12)
             .padding(.bottom, (store.isCreatingFolder || renamingFolder != nil || creatingSubfolderParent != nil) ? 8 : 12)
 
             if store.isCreatingFolder || renamingFolder != nil || creatingSubfolderParent != nil {
@@ -314,61 +473,9 @@ struct MainView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 16)
+                .background(ScrollViewIndicatorHider(hidden: settings.hideScrollBars))
             }
-
-            // Bottom subtle toolbar (Touch ID toggle + Lock)
-            Rectangle()
-                .fill(Theme.borderSubtle)
-                .frame(height: 1)
-
-            HStack(spacing: 12) {
-                if store.canUseTouchID {
-                    Button {
-                        store.toggleTouchID()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "touchid")
-                                .font(.system(size: 12))
-                            Text(store.biometryEnabled ? "Touch ID On" : "Touch ID Off")
-                                .font(.system(size: 11))
-                        }
-                        .foregroundStyle(store.biometryEnabled ? Theme.textSecondary : Theme.textMuted)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer()
-
-                Button {
-                    if store.isShowingSettings {
-                        store.isShowingSettings = false
-                    } else {
-                        store.openSettings()
-                    }
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12))
-                        .foregroundStyle(store.isShowingSettings ? Theme.textPrimary : Theme.textMuted)
-                }
-                .buttonStyle(.plain)
-                .help("Settings (⌘,)")
-
-                Button {
-                    store.lock()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock")
-                            .font(.system(size: 11))
-                        Text("Lock")
-                            .font(.system(size: 11))
-                    }
-                    .foregroundStyle(Theme.textMuted)
-                }
-                .buttonStyle(.plain)
-                .help("Lock vault (⌘L)")
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 36)
+            .scrollIndicators(settings.hideScrollBars ? .hidden : .automatic)
         }
     }
 
@@ -644,7 +751,7 @@ private struct FolderTreeBranchView: View {
 }
 
 private struct SidebarEntryItemView: View {
-    let entry: VaultEntry
+    let entry: EntrySummary
     @Bindable var store: VaultStore
     let indent: CGFloat
     let dropFolder: String
@@ -653,7 +760,7 @@ private struct SidebarEntryItemView: View {
     @State private var isDropTargeted = false
 
     private var isSelected: Bool {
-        !store.isCreating && !store.isShowingSettings && store.selectedEntry?.id == entry.id
+        !store.isCreating && !store.isShowingSettings && store.selectedEntryID == entry.id
     }
 
     var body: some View {
@@ -698,14 +805,14 @@ private struct SidebarEntryItemView: View {
                 Menu("Move to Folder") {
                     if !entry.folder.isEmpty {
                         Button("Root (No Folder)") {
-                            store.moveEntry(entry, toFolder: "")
+                            store.moveEntry(id: entry.id, toFolder: "")
                         }
                         Divider()
                     }
                     ForEach(store.folders, id: \.self) { folder in
                         let isCurrent = entry.folder.caseInsensitiveCompare(folder) == .orderedSame
                         Button {
-                            store.moveEntry(entry, toFolder: folder)
+                            store.moveEntry(id: entry.id, toFolder: folder)
                         } label: {
                             if isCurrent {
                                 Label(folder, systemImage: "checkmark")
@@ -746,7 +853,7 @@ private struct SidebarEntryItemView: View {
 }
 
 private struct SidebarRow: View {
-    let entry: VaultEntry
+    let entry: EntrySummary
     let isSelected: Bool
     var indent: CGFloat = 0
     var isDropTargeted: Bool = false
@@ -768,7 +875,7 @@ private struct SidebarRow: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                Text(entry.subtitle.isEmpty ? entry.username : entry.subtitle)
+                Text(entry.username.isEmpty ? entry.subtitle : entry.username)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
@@ -794,5 +901,137 @@ private struct SidebarRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+    }
+}
+
+private struct TopBarButton: View {
+    let systemName: String
+    var title: String? = nil
+    var isActive: Bool = false
+    var isDestructive: Bool = false
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var foreground: Color {
+        if isDestructive && isHovered {
+            return Theme.danger
+        }
+        if isActive || isHovered {
+            return Theme.textPrimary
+        }
+        return Theme.textSecondary
+    }
+
+    private var background: Color {
+        if isDestructive && isHovered {
+            return Theme.danger.opacity(0.12)
+        }
+        if isActive {
+            return Theme.bgSelected
+        }
+        if isHovered {
+            return Color.primary.opacity(0.08)
+        }
+        return Color.clear
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .frame(width: 14, height: 14)
+                if let title {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                }
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, title == nil ? 0 : 9)
+            .frame(minWidth: title == nil ? 28 : nil)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(background)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(help)
+    }
+}
+
+private struct TopBarShareButton: View {
+    let help: String
+    let makeShareText: () -> String?
+
+    @State private var isHovered = false
+    @State private var anchorView: NSView?
+
+    var body: some View {
+        Button {
+            guard let text = makeShareText(), let view = anchorView else { return }
+            let picker = NSSharingServicePicker(items: [text])
+            picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .frame(width: 14, height: 14)
+                Text("Share")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(isHovered ? Theme.textPrimary : Theme.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .background(AnchorNSViewReader(nsView: $anchorView))
+        .onHover { isHovered = $0 }
+        .help(help)
+    }
+}
+
+private struct AnchorNSViewReader: NSViewRepresentable {
+    @Binding var nsView: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            nsView = view
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        DraggableNSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DraggableNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
     }
 }

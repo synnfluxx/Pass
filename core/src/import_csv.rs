@@ -2,8 +2,22 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use zeroize::Zeroize;
 
-use crate::models::{normalize_folder_path, PasskeyRecord, VaultEntry, VaultPayload};
+use crate::models::{
+    normalize_folder_path, PasskeyRecord, VaultEntry, VaultPayload, MAX_EXTRA_WEBSITES,
+    MAX_FOLDER_CHARS, MAX_NOTES_CHARS, MAX_PASSWORD_CHARS, MAX_SUBTITLE_CHARS, MAX_TITLE_CHARS,
+    MAX_TOTP_CHARS, MAX_USERNAME_CHARS, MAX_WEBSITE_CHARS,
+};
 use crate::passkey::b64url_decode;
+
+pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_IMPORT_ITEMS: usize = 10_000;
+pub const MAX_CREDENTIALS_PER_ITEM: usize = 32;
+const MAX_CSV_COLS: usize = 64;
+const MAX_CELL_CHARS: usize = MAX_NOTES_CHARS;
+
+fn sanitize_field(raw: &str, max_chars: usize) -> String {
+    raw.chars().filter(|&c| c != '\0').take(max_chars).collect()
+}
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ImportSummary {
@@ -14,11 +28,15 @@ pub struct ImportSummary {
 }
 
 /// RFC 4180 CSV parser supporting quoted fields, escaped quotes (`""`), CRLF/LF, and multi-line cells.
-fn parse_csv_rows(input: &str) -> Vec<Vec<String>> {
+fn parse_csv_rows(input: &str) -> Result<Vec<Vec<String>>, String> {
+    if input.len() > MAX_IMPORT_BYTES {
+        return Err("Import file exceeds maximum allowed size (16 MiB)".into());
+    }
     let text = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut row: Vec<String> = Vec::new();
     let mut cell = String::new();
+    let mut cell_chars = 0usize;
     let mut in_quotes = false;
     let mut chars = text.chars().peekable();
 
@@ -27,25 +45,37 @@ fn parse_csv_rows(input: &str) -> Vec<Vec<String>> {
             if c == '"' {
                 if chars.peek() == Some(&'"') {
                     chars.next();
-                    cell.push('"');
+                    if cell_chars < MAX_CELL_CHARS {
+                        cell.push('"');
+                        cell_chars += 1;
+                    }
                 } else {
                     in_quotes = false;
                 }
-            } else {
+            } else if c != '\0' && cell_chars < MAX_CELL_CHARS {
                 cell.push(c);
+                cell_chars += 1;
             }
         } else {
             match c {
                 '"' if cell.is_empty() => in_quotes = true,
                 ',' => {
+                    if row.len() >= MAX_CSV_COLS {
+                        return Err("CSV row exceeds maximum allowed column count".into());
+                    }
                     row.push(std::mem::take(&mut cell));
+                    cell_chars = 0;
                 }
                 '\r' => {
                     if chars.peek() == Some(&'\n') {
                         chars.next();
                     }
                     row.push(std::mem::take(&mut cell));
+                    cell_chars = 0;
                     if row.iter().any(|s| !s.trim().is_empty()) {
+                        if rows.len() > MAX_IMPORT_ITEMS {
+                            return Err("CSV import exceeds maximum allowed item count".into());
+                        }
                         rows.push(std::mem::take(&mut row));
                     } else {
                         row.clear();
@@ -53,13 +83,22 @@ fn parse_csv_rows(input: &str) -> Vec<Vec<String>> {
                 }
                 '\n' => {
                     row.push(std::mem::take(&mut cell));
+                    cell_chars = 0;
                     if row.iter().any(|s| !s.trim().is_empty()) {
+                        if rows.len() > MAX_IMPORT_ITEMS {
+                            return Err("CSV import exceeds maximum allowed item count".into());
+                        }
                         rows.push(std::mem::take(&mut row));
                     } else {
                         row.clear();
                     }
                 }
-                _ => cell.push(c),
+                _ => {
+                    if c != '\0' && cell_chars < MAX_CELL_CHARS {
+                        cell.push(c);
+                        cell_chars += 1;
+                    }
+                }
             }
         }
     }
@@ -67,11 +106,14 @@ fn parse_csv_rows(input: &str) -> Vec<Vec<String>> {
     if !cell.is_empty() || !row.is_empty() {
         row.push(cell);
         if row.iter().any(|s| !s.trim().is_empty()) {
+            if rows.len() > MAX_IMPORT_ITEMS {
+                return Err("CSV import exceeds maximum allowed item count".into());
+            }
             rows.push(row);
         }
     }
 
-    rows
+    Ok(rows)
 }
 
 fn clean_host(raw_url: &str) -> String {
@@ -102,7 +144,7 @@ pub fn import_apple_csv_into_payload(
     target_folder: &str,
     now: i64,
 ) -> Result<ImportSummary, String> {
-    let rows = parse_csv_rows(csv_text);
+    let rows = parse_csv_rows(csv_text)?;
     if rows.is_empty() {
         return Err("CSV file is empty".into());
     }
@@ -113,9 +155,7 @@ pub fn import_apple_csv_into_payload(
         .collect();
 
     let find_col = |names: &[&str]| -> Option<usize> {
-        header
-            .iter()
-            .position(|h| names.iter().any(|n| h == n))
+        header.iter().position(|h| names.iter().any(|n| h == n))
     };
 
     let idx_title = find_col(&["title", "name"]);
@@ -139,7 +179,7 @@ pub fn import_apple_csv_into_payload(
         .map(|e| dedup_key(&e.website, &e.username, &e.password))
         .collect();
 
-    let folder_norm = normalize_folder_path(target_folder);
+    let folder_norm = sanitize_field(&normalize_folder_path(target_folder), MAX_FOLDER_CHARS);
     let mut summary = ImportSummary {
         imported_entries: 0,
         imported_totp: 0,
@@ -149,17 +189,15 @@ pub fn import_apple_csv_into_payload(
 
     for row in rows.into_iter().skip(1) {
         let get = |idx: Option<usize>| -> String {
-            idx.and_then(|i| row.get(i))
-                .map(|s| s.clone())
-                .unwrap_or_default()
+            idx.and_then(|i| row.get(i)).cloned().unwrap_or_default()
         };
 
-        let raw_title = get(idx_title).trim().to_string();
-        let website = get(idx_url).trim().to_string();
-        let username = get(idx_user).trim().to_string();
-        let mut password = get(idx_pass);
-        let notes = get(idx_notes).trim().to_string();
-        let mut totp_secret = get(idx_otp).trim().to_string();
+        let raw_title = sanitize_field(get(idx_title).trim(), MAX_TITLE_CHARS);
+        let website = sanitize_field(get(idx_url).trim(), MAX_WEBSITE_CHARS);
+        let username = sanitize_field(get(idx_user).trim(), MAX_USERNAME_CHARS);
+        let mut password = sanitize_field(&get(idx_pass), MAX_PASSWORD_CHARS);
+        let notes = sanitize_field(get(idx_notes).trim(), MAX_NOTES_CHARS);
+        let mut totp_secret = sanitize_field(get(idx_otp).trim(), MAX_TOTP_CHARS);
 
         if raw_title.is_empty()
             && website.is_empty()
@@ -179,31 +217,37 @@ pub fn import_apple_csv_into_payload(
         }
         existing.insert(key);
 
-        let title = if !raw_title.is_empty() {
-            raw_title
-        } else {
-            let host = clean_host(&website);
-            if !host.is_empty() {
-                host
-            } else if !username.is_empty() {
+        let title = sanitize_field(
+            &if !raw_title.is_empty() {
+                raw_title
+            } else {
+                let host = clean_host(&website);
+                if !host.is_empty() {
+                    host
+                } else if !username.is_empty() {
+                    username.clone()
+                } else {
+                    "Imported Entry".to_string()
+                }
+            },
+            MAX_TITLE_CHARS,
+        );
+
+        let subtitle = sanitize_field(
+            &if !username.is_empty() {
                 username.clone()
             } else {
-                "Imported Entry".to_string()
-            }
-        };
-
-        let subtitle = if !username.is_empty() {
-            username.clone()
-        } else {
-            clean_host(&website)
-        };
+                clean_host(&website)
+            },
+            MAX_SUBTITLE_CHARS,
+        );
 
         if !totp_secret.is_empty() {
             summary.imported_totp += 1;
         }
 
         if !folder_norm.is_empty() {
-            payload.ensure_folder(&folder_norm);
+            payload.ensure_folder_at(&folder_norm, now);
         }
 
         payload.entries.push(VaultEntry {
@@ -264,9 +308,11 @@ struct CxfScope {
 fn str_field(obj: &serde_json::Value, key: &str) -> String {
     obj.get(key)
         .and_then(|v| {
-            v.as_str()
-                .map(ToOwned::to_owned)
-                .or_else(|| v.get("value").and_then(|x| x.as_str()).map(ToOwned::to_owned))
+            v.as_str().map(ToOwned::to_owned).or_else(|| {
+                v.get("value")
+                    .and_then(|x| x.as_str())
+                    .map(ToOwned::to_owned)
+            })
         })
         .unwrap_or_default()
 }
@@ -297,8 +343,16 @@ pub fn import_cxf_json_into_payload(
     target_folder: &str,
     now: i64,
 ) -> Result<ImportSummary, String> {
-    let root: CxfRoot = serde_json::from_str(json_text)
-        .map_err(|e| format!("Invalid CXF JSON export: {e}"))?;
+    if json_text.len() > MAX_IMPORT_BYTES {
+        return Err("Import file exceeds maximum allowed size (16 MiB)".into());
+    }
+    let root: CxfRoot =
+        serde_json::from_str(json_text).map_err(|e| format!("Invalid CXF JSON export: {e}"))?;
+
+    let total_items: usize = root.accounts.iter().map(|a| a.items.len()).sum();
+    if total_items > MAX_IMPORT_ITEMS {
+        return Err("CXF import exceeds maximum allowed item count".into());
+    }
 
     let mut existing_entries: HashSet<(String, String, String)> = payload
         .entries
@@ -314,7 +368,7 @@ pub fn import_cxf_json_into_payload(
         .map(|p| p.credential_id.clone())
         .collect();
 
-    let folder_norm = normalize_folder_path(target_folder);
+    let folder_norm = sanitize_field(&normalize_folder_path(target_folder), MAX_FOLDER_CHARS);
     let mut summary = ImportSummary {
         imported_entries: 0,
         imported_totp: 0,
@@ -324,12 +378,23 @@ pub fn import_cxf_json_into_payload(
 
     for account in root.accounts {
         for item in account.items {
-            let item_title = item.title.unwrap_or_default().trim().to_string();
-            let item_subtitle = item.subtitle.unwrap_or_default().trim().to_string();
-            let scope_urls = item
+            if item.credentials.len() > MAX_CREDENTIALS_PER_ITEM {
+                return Err("CXF item exceeds maximum allowed credentials array size".into());
+            }
+            let item_title = sanitize_field(item.title.unwrap_or_default().trim(), MAX_TITLE_CHARS);
+            let item_subtitle =
+                sanitize_field(item.subtitle.unwrap_or_default().trim(), MAX_SUBTITLE_CHARS);
+            let scope_urls: Vec<String> = item
                 .scope
                 .as_ref()
-                .map(|s| s.urls.clone())
+                .map(|s| {
+                    s.urls
+                        .iter()
+                        .take(MAX_EXTRA_WEBSITES + 1)
+                        .map(|u| sanitize_field(u.trim(), MAX_WEBSITE_CHARS))
+                        .filter(|u| !u.is_empty())
+                        .collect()
+                })
                 .unwrap_or_default();
             let scope_url = scope_urls.first().cloned().unwrap_or_default();
             let extra_urls: Vec<String> = scope_urls.into_iter().skip(1).collect();
@@ -344,8 +409,17 @@ pub fn import_cxf_json_into_payload(
                 let kind = cred.get("type").and_then(|v| v.as_str()).unwrap_or("");
                 match kind {
                     "basic-auth" => {
-                        let u = str_field(cred, "userName");
-                        let p = str_field(cred, "password");
+                        // FIDO CXF BasicAuthCredential uses `username`; fall back to `userName` for legacy/non-standard exports.
+                        let raw_user = {
+                            let v = str_field(cred, "username");
+                            if v.is_empty() {
+                                str_field(cred, "userName")
+                            } else {
+                                v
+                            }
+                        };
+                        let u = sanitize_field(raw_user.trim(), MAX_USERNAME_CHARS);
+                        let p = sanitize_field(&str_field(cred, "password"), MAX_PASSWORD_CHARS);
                         if !u.is_empty() {
                             username = u;
                         }
@@ -355,32 +429,46 @@ pub fn import_cxf_json_into_payload(
                         has_login = true;
                     }
                     "totp" => {
-                        let secret = str_field(cred, "secret");
+                        let secret =
+                            sanitize_field(str_field(cred, "secret").trim(), MAX_TOTP_CHARS);
                         if !secret.is_empty() {
                             totp_secret = secret;
                         }
                     }
                     "note" => {
-                        let content = str_field(cred, "content");
+                        let content = sanitize_field(&str_field(cred, "content"), MAX_NOTES_CHARS);
                         if !content.is_empty() {
                             if !notes.is_empty() {
                                 notes.push('\n');
                             }
                             notes.push_str(&content);
+                            notes = sanitize_field(&notes, MAX_NOTES_CHARS);
                         }
                     }
                     "passkey" => {
-                        let cred_id_str = str_field(cred, "credentialId")
-                            .trim()
-                            .trim_end_matches('=')
-                            .to_string();
-                        let rp_id = str_field(cred, "rpId").to_lowercase();
-                        let user_id_str = str_field(cred, "userHandle")
-                            .trim()
-                            .trim_end_matches('=')
-                            .to_string();
-                        let user_name = str_field(cred, "userName");
-                        let user_display = str_field(cred, "userDisplayName");
+                        let cred_id_str = sanitize_field(
+                            str_field(cred, "credentialId").trim().trim_end_matches('='),
+                            256,
+                        );
+                        let rp_id =
+                            sanitize_field(str_field(cred, "rpId").trim(), 253).to_lowercase();
+                        let user_id_str = sanitize_field(
+                            str_field(cred, "userHandle").trim().trim_end_matches('='),
+                            256,
+                        );
+                        let raw_pk_user = {
+                            let v = str_field(cred, "userName");
+                            if v.is_empty() {
+                                str_field(cred, "username")
+                            } else {
+                                v
+                            }
+                        };
+                        let user_name = sanitize_field(raw_pk_user.trim(), MAX_USERNAME_CHARS);
+                        let user_display = sanitize_field(
+                            str_field(cred, "userDisplayName").trim(),
+                            MAX_USERNAME_CHARS,
+                        );
                         let key_str = str_field(cred, "key");
 
                         if !cred_id_str.is_empty() && decode_b64url(&cred_id_str).is_some() {
@@ -436,7 +524,7 @@ pub fn import_cxf_json_into_payload(
                     summary.imported_totp += 1;
                 }
                 if !folder_norm.is_empty() {
-                    payload.ensure_folder(&folder_norm);
+                    payload.ensure_folder_at(&folder_norm, now);
                 }
                 payload.entries.push(VaultEntry {
                     id: uuid::Uuid::new_v4().to_string(),
@@ -483,8 +571,8 @@ GitHub Dup,https://www.github.com/settings,mxwq,\"P@ss,with\"\"quotes\",,\r\n\
 Stripe,https://stripe.com,admin@co.io,Strong#99!,,\r\n";
 
         let mut payload = VaultPayload::new();
-        let res = import_apple_csv_into_payload(&mut payload, csv, "Apple Import", 1700000000)
-            .unwrap();
+        let res =
+            import_apple_csv_into_payload(&mut payload, csv, "Apple Import", 1700000000).unwrap();
 
         assert_eq!(res.imported_entries, 2);
         assert_eq!(res.imported_totp, 1);
@@ -514,7 +602,7 @@ Stripe,https://stripe.com,admin@co.io,Strong#99!,,\r\n";
                   "title": "GitHub",
                   "scope": {{ "urls": ["https://github.com"] }},
                   "credentials": [
-                    {{ "type": "basic-auth", "userName": {{ "value": "mxwq" }}, "password": {{ "value": "Secr3t!Pass" }} }},
+                    {{ "type": "basic-auth", "username": {{ "value": "mxwq" }}, "password": {{ "value": "Secr3t!Pass" }} }},
                     {{ "type": "totp", "secret": "JBSWY3DPEHPK3PXP" }},
                     {{
                       "type": "passkey",
@@ -532,11 +620,30 @@ Stripe,https://stripe.com,admin@co.io,Strong#99!,,\r\n";
         );
 
         let mut payload = VaultPayload::new();
-        let res = import_cxf_json_into_payload(&mut payload, &json, "Imported", 1700000000).unwrap();
+        let res =
+            import_cxf_json_into_payload(&mut payload, &json, "Imported", 1700000000).unwrap();
         assert_eq!(res.imported_entries, 1);
         assert_eq!(res.imported_totp, 1);
         assert_eq!(res.imported_passkeys, 1);
+        assert_eq!(payload.entries[0].username, "mxwq");
+        assert_eq!(payload.entries[0].password, "Secr3t!Pass");
         assert_eq!(payload.passkeys.len(), 1);
         assert_eq!(payload.passkeys[0].rp_id, "github.com");
+    }
+
+    #[test]
+    fn import_enforces_size_and_credential_array_limits() {
+        let mut payload = VaultPayload::new();
+        let huge_csv = "a".repeat(MAX_IMPORT_BYTES + 1);
+        assert!(import_apple_csv_into_payload(&mut payload, &huge_csv, "", 1700000000).is_err());
+
+        let many_creds: Vec<String> = (0..=MAX_CREDENTIALS_PER_ITEM)
+            .map(|_| r#"{"type":"note","content":"x"}"#.to_string())
+            .collect();
+        let bad_cxf = format!(
+            r#"{{"accounts":[{{"items":[{{"title":"Big","credentials":[{}]}}]}}]}}"#,
+            many_creds.join(",")
+        );
+        assert!(import_cxf_json_into_payload(&mut payload, &bad_cxf, "", 1700000000).is_err());
     }
 }

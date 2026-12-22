@@ -1,14 +1,18 @@
 # Pass
 
-Локальный менеджер паролей: ядро на Rust (`Argon2id` + `XChaCha20-Poly1305` + `zeroize` + UniFFI) и нативный macOS-клиент на SwiftUI/AppKit.
+Локальный менеджер паролей для macOS (Apple Silicon `arm64`, macOS 14+): ядро на Rust (`Argon2id` + `XChaCha20-Poly1305` + `zeroize` + UniFFI) и нативный клиент на SwiftUI/AppKit.
+
+> **Память и ограничения:** Rust-ядро зануляет ключи и расшифрованные буферы через `zeroize`, но копии строк в Swift UI (`String`) управляются ARC/Swift runtime и не гарантируют немедленной зачистки из памяти процесса. Сборка рассчитана только на Apple Silicon (`arm64`).
 
 ## Сборка
 
-```bash
-# 1. Тесты Rust-ядра
-cargo test --manifest-path core/Cargo.toml
+Требуется Rust `1.77+` и Xcode 15+.
 
-# 2. Сборка libpass_core.a и генерация Swift-биндингов
+```bash
+# 1. Тесты Rust-ядра (debug-профиль; PASS_VAULT_PATH для e2e включён только в debug)
+cargo test --locked --manifest-path core/Cargo.toml
+
+# 2. Сборка libpass_core.a и генерация Swift-биндингов (Xcode также запустит скрипт автоматически, если macos/Generated отсутствует)
 ./scripts/build_rust.sh
 
 # 3. Открыть в Xcode (бесплатный Personal Team работает из коробки)
@@ -16,12 +20,12 @@ open macos/Pass.xcodeproj
 ```
 
 ## Что работает на бесплатном Apple ID (Personal Team)
-- Шифрованное хранилище в `~/Library/Application Support/Pass/vault.passvault`
+- Шифрованное хранилище в `~/Library/Application Support/Pass/vault.passvault` (автоматические `.bak` не создаются — используйте **Export Encrypted Backup** и **Restore / Merge Backup…** в настройках)
 - Touch ID / Keychain разблокировка
 - 2FA (TOTP, RFC 6238) с живым таймером и копированием из окна и Menu Bar
-- Menu Bar иконка + глобальный хоткей `⌘⇧P`
+- Menu Bar иконка + глобальный хоткей `⌃⌥P` (настраивается в Settings)
 - Скрытый буфер обмена (`TransientType` / `ConcealedType`) с автоочисткой через 30 сек
-- Автоблокировка при сне Mac и по `⌘L`
+- Автоблокировка при сне Mac, по таймеру простоя и по `⌘L`
 
 ## Safari Web Extension (бесплатно локально)
 

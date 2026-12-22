@@ -9,6 +9,7 @@ const POPUP_ACTIONS = new Set([
   "lock",
   "list",
   "get",
+  "copy_secret",
   "generate",
   "passkey_list",
   "passkey_delete",
@@ -199,24 +200,35 @@ async function handleWebAuthn(payload, sender) {
   const uv = sanitizeUV(payload?.user_verification);
 
   if (action === "passkey_preflight_create") {
-    // Also validates rpId against the full Mozilla PSL inside Rust core via passkey_find.
     const status = await sendNative({ action: "status" });
     if (!status?.ok || !status.data?.unlocked) {
       return { ok: true, data: { unlocked: false } };
     }
     const exclude = sanitizeStringList(payload?.exclude_credentials);
-    const check = await sendNative({
-      action: "passkey_find",
-      rp_id: rpId,
-      origin_host: originInfo.hostname,
-      allow_credentials: exclude.length > 0 ? exclude : ["__psl_check__"],
-      user_verification: uv,
-    });
-    if (!check?.ok) {
-      return check;
-    }
-    if (exclude.length > 0 && (check.data?.passkeys?.length || 0) > 0) {
-      return { ok: false, error: "Credential already registered", error_code: "InvalidStateError" };
+    if (exclude.length > 0) {
+      const check = await sendNative({
+        action: "passkey_find",
+        rp_id: rpId,
+        origin_host: originInfo.hostname,
+        allow_credentials: exclude,
+        user_verification: uv,
+      });
+      if (!check?.ok) {
+        return check;
+      }
+      if ((check.data?.passkeys?.length || 0) > 0) {
+        return { ok: false, error: "Credential already registered", error_code: "InvalidStateError" };
+      }
+    } else {
+      const check = await sendNative({
+        action: "passkey_validate_rp",
+        rp_id: rpId,
+        origin_host: originInfo.hostname,
+        user_verification: uv,
+      });
+      if (!check?.ok) {
+        return check;
+      }
     }
     return { ok: true, data: { unlocked: true, rp_id: rpId } };
   }
@@ -317,6 +329,10 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const action = message.payload?.action;
     if (typeof action !== "string" || !POPUP_ACTIONS.has(action)) {
       sendResponse({ ok: false, error: "Unknown popup action" });
+      return false;
+    }
+    if (action === "unlock_touch_id" && !isSafariRuntime()) {
+      sendResponse({ ok: false, error: "Touch ID unlock is only supported in Safari" });
       return false;
     }
     sendNative(message.payload)

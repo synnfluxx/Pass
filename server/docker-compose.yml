@@ -1,0 +1,31 @@
+services:
+  pass-sync:
+    build: .
+    container_name: pass-sync
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 128m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - pass_sync_data:/data
+      - ./backups:/backups
+    networks:
+      - default
+      - caddy_net
+
+volumes:
+  pass_sync_data:
+
+networks:
+  caddy_net:
+    external: true
+    # Check exact network name of twogether-caddy-1:
+    #   docker inspect twogether-caddy-1 --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+    name: ${CADDY_NETWORK:-twogether_default}

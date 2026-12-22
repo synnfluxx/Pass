@@ -14,10 +14,10 @@ STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pass-bindgen.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 echo "Building clean pass_core (release, without bindgen CLI)..."
-cargo build --release --lib --manifest-path "$CORE_DIR/Cargo.toml" --target-dir "$TARGET_DIR"
+cargo build --locked --release --lib --manifest-path "$CORE_DIR/Cargo.toml" --target-dir "$TARGET_DIR"
 
 echo "Generating Swift bindings via uniffi-bindgen (isolated target-dir)..."
-(cd "$CORE_DIR" && cargo run --release --features bindgen --bin uniffi-bindgen --target-dir "$BINDGEN_TARGET_DIR" -- \
+(cd "$CORE_DIR" && cargo run --locked --release --features bindgen --bin uniffi-bindgen --target-dir "$BINDGEN_TARGET_DIR" -- \
   generate \
   --library "$TARGET_DIR/release/libpass_core.dylib" \
   --language swift \

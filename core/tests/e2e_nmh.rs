@@ -9,11 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
-fn nmh_call(
-    stdin: &mut impl Write,
-    stdout: &mut impl Read,
-    payload: Value,
-) -> Value {
+fn nmh_call(stdin: &mut impl Write, stdout: &mut impl Read, payload: Value) -> Value {
     let raw = serde_json::to_vec(&payload).unwrap();
     stdin.write_all(&(raw.len() as u32).to_le_bytes()).unwrap();
     stdin.write_all(&raw).unwrap();
@@ -29,7 +25,19 @@ fn nmh_call(
 
 #[test]
 fn e2e_extension_autofill_2fa_and_passkey_flow() {
+    // PASS_VAULT_PATH is intentionally disabled in release builds so a release binary cannot be redirected
+    // away from the canonical vault. Skip this isolated E2E test under `--release` instead of touching
+    // the user's real vault.
+    if !cfg!(debug_assertions) {
+        return;
+    }
+
     let dir = tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let vault_path = dir.path().join("demo.passvault");
     let vault_str = vault_path.to_string_lossy().to_string();
 
@@ -51,7 +59,11 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
     let mut stdout = child.stdout.take().unwrap();
 
     // Step 1: Status (locked)
-    let r = nmh_call(&mut stdin, &mut stdout, json!({ "id": 1, "action": "status" }));
+    let r = nmh_call(
+        &mut stdin,
+        &mut stdout,
+        json!({ "id": 1, "action": "status" }),
+    );
     println!("[1] status (locked):       {r}");
     assert_eq!(r["ok"], true);
     assert_eq!(r["data"]["unlocked"], false);
@@ -89,6 +101,9 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
     assert_eq!(gh["title"], "GitHub");
     assert_eq!(gh["matched"], true);
     assert_eq!(gh["has_totp"], true);
+    assert!(gh.get("password").is_none());
+    assert!(gh.get("totp_secret").is_none());
+    assert!(gh.get("notes").is_none());
 
     // Step 5: Extension clicks "Fill" -> fetches credentials + live 2FA TOTP code
     let gh_id = gh["id"].as_str().unwrap().to_string();
@@ -124,7 +139,10 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
     );
     assert_eq!(r["ok"], true);
     let cred_id = r["data"]["credential_id"].as_str().unwrap().to_string();
-    let spki_b64 = r["data"]["public_key_spki_b64url"].as_str().unwrap().to_string();
+    let spki_b64 = r["data"]["public_key_spki_b64url"]
+        .as_str()
+        .unwrap()
+        .to_string();
     println!(
         "[6] passkey_create:        cred_id={}... spki_bytes={}",
         &cred_id[..12],
@@ -173,7 +191,7 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
     assert_eq!(dup["error_code"], "InvalidStateError");
 
     // Step 8: Website calls navigator.credentials.get() -> Passkey sign + server-side ECDSA verify
-    let challenge_json = br#"{"type":"webauthn.get","challenge":"random-server-challenge-123","origin":"https://github.com","crossOrigin":false}"#;
+    let challenge_json = br#"{"type":"webauthn.get","challenge":"cmFuZG9tLXNlcnZlci1jaGFsbGVuZ2UtMTIz","origin":"https://github.com","crossOrigin":false}"#;
     let r = nmh_call(
         &mut stdin,
         &mut stdout,
@@ -186,7 +204,8 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
         }),
     );
     assert_eq!(r["ok"], true);
-    let auth_data = b64url_decode(r["data"]["authenticator_data_b64url"].as_str().unwrap()).unwrap();
+    let auth_data =
+        b64url_decode(r["data"]["authenticator_data_b64url"].as_str().unwrap()).unwrap();
     let sig_bytes = b64url_decode(r["data"]["signature_b64url"].as_str().unwrap()).unwrap();
 
     // Simulate website backend verifying the signature using ONLY the public key from step 6
@@ -195,14 +214,36 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
     let der_sig = DerSignature::from_bytes(&sig_bytes).unwrap();
     let mut signed_msg = auth_data.clone();
     signed_msg.extend_from_slice(&Sha256::digest(challenge_json));
-    server_pub.verify(&signed_msg, &der_sig).expect("WebAuthn signature verification failed");
+    server_pub
+        .verify(&signed_msg, &der_sig)
+        .expect("WebAuthn signature verification failed");
     let sign_count = u32::from_be_bytes(auth_data[33..37].try_into().unwrap());
     println!(
         "[8] passkey_sign + verify: ECDSA P-256 VALID! flags=0x{:02x} sign_count={}",
         auth_data[32], sign_count
     );
-    assert_eq!(auth_data[32], 0x19); // UV=0 (not falsely claiming biometric verification)
-    assert_eq!(sign_count, 0);
+    assert_eq!(auth_data[32], 0x01); // UP only, BE=0, BS=0, UV=0
+    assert_eq!(sign_count, 1);
+
+    // Second assertion must increment sign_count monotonically to 2
+    let r2 = nmh_call(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "id": 90,
+            "action": "passkey_sign",
+            "credential_id": cred_id,
+            "rp_id": "github.com",
+            "client_data_json": b64url_encode(challenge_json)
+        }),
+    );
+    assert_eq!(r2["ok"], true);
+    let auth_data2 =
+        b64url_decode(r2["data"]["authenticator_data_b64url"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        u32::from_be_bytes(auth_data2[33..37].try_into().unwrap()),
+        2
+    );
 
     // Step 8b: userVerification=required must not fake UV=1
     let uv_req = nmh_call(
@@ -221,7 +262,7 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
     assert_eq!(uv_req["error_code"], "UserVerificationRequired");
 
     // Step 9: Phishing attempt with origin=https://evil.com must be rejected
-    let phishing_json = br#"{"type":"webauthn.get","challenge":"evil-challenge","origin":"https://evil.com","crossOrigin":false}"#;
+    let phishing_json = br#"{"type":"webauthn.get","challenge":"ZXZpbC1jaGFsbGVuZ2U","origin":"https://evil.com","crossOrigin":false}"#;
     let r = nmh_call(
         &mut stdin,
         &mut stdout,
@@ -233,19 +274,46 @@ fn e2e_extension_autofill_2fa_and_passkey_flow() {
             "client_data_json": b64url_encode(phishing_json)
         }),
     );
-    println!("[9] phishing origin test:  ok={} error={}", r["ok"], r["error"]);
+    println!(
+        "[9] phishing origin test:  ok={} error={}",
+        r["ok"], r["error"]
+    );
     assert_eq!(r["ok"], false);
 
     // Step 10: Global lock epoch sync from Pass.app locks pass-nmh immediately
-    let app2 = VaultHandle::open_with_password(vault_str.clone(), "correct-horse-battery-99!".into()).unwrap();
-    app2.lock_all_sessions();
+    let app2 =
+        VaultHandle::open_with_password(vault_str.clone(), "correct-horse-battery-99!".into())
+            .unwrap();
+    app2.lock_all_sessions().unwrap();
     let r = nmh_call(
         &mut stdin,
         &mut stdout,
         json!({ "id": 12, "action": "get", "entry_id": gh_id }),
     );
-    println!("[10] get after app lock:   ok={} error={}", r["ok"], r["error"]);
+    println!(
+        "[10] get after app lock:   ok={} error={}",
+        r["ok"], r["error"]
+    );
     assert_eq!(r["ok"], false);
+
+    // Step 11: Re-unlock in pass-nmh, then lock from browser -> locks Pass.app globally too (S6)
+    let r = nmh_call(
+        &mut stdin,
+        &mut stdout,
+        json!({ "id": 13, "action": "unlock", "master_password": "correct-horse-battery-99!" }),
+    );
+    assert_eq!(r["ok"], true);
+    let app3 =
+        VaultHandle::open_with_password(vault_str.clone(), "correct-horse-battery-99!".into())
+            .unwrap();
+    assert!(app3.is_unlocked());
+    let r = nmh_call(
+        &mut stdin,
+        &mut stdout,
+        json!({ "id": 14, "action": "lock" }),
+    );
+    assert_eq!(r["ok"], true);
+    assert!(!app3.is_unlocked());
 
     drop(stdin);
     let _ = child.wait();

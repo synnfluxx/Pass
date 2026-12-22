@@ -31,6 +31,9 @@ checksums.sha256
 *.passvault
 *.passvault.bak
 .*.passvault.epoch
+.*.passvault.lock
+pass-export-*.json
+output.xml
 *.csv
 *.p12
 *.pem
@@ -38,6 +41,12 @@ checksums.sha256
 *.mobileprovision
 .env
 .env.*
+
+# Android
+android/local.properties
+android/.gradle/
+android/app/build/
+android/app/src/main/jniLibs/
 
 # OS & Editors
 .DS_Store

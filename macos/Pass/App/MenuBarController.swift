@@ -57,11 +57,12 @@ final class MenuBarController {
 
 private struct MenuBarPopoverView: View {
     @Bindable var store: VaultStore
+    private let settings = AppSettings.shared
     let onOpenApp: () -> Void
     let onBiometricUnlock: () -> Void
     @State private var query = ""
 
-    private var matches: [VaultEntry] {
+    private var matches: [EntrySummary] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return Array(store.entries.prefix(8)) }
         return store.entries.filter {
@@ -117,9 +118,9 @@ private struct MenuBarPopoverView: View {
 
                                 Spacer()
 
-                                if !entry.totpSecret.isEmpty {
+                                if entry.hasTotp {
                                     Button {
-                                        store.copyTotp(entry)
+                                        store.copyTotp(entryID: entry.id)
                                     } label: {
                                         Image(systemName: "clock")
                                             .font(.system(size: 12))
@@ -131,7 +132,7 @@ private struct MenuBarPopoverView: View {
                                 }
 
                                 Button {
-                                    store.copyPassword(entry)
+                                    store.copyPassword(entryID: entry.id)
                                 } label: {
                                     Image(systemName: "key")
                                         .font(.system(size: 12))
@@ -142,7 +143,7 @@ private struct MenuBarPopoverView: View {
                                 .help("Copy password")
 
                                 Button {
-                                    store.copyUsername(entry)
+                                    store.copyUsername(entry.username)
                                 } label: {
                                     Image(systemName: "person")
                                         .font(.system(size: 12))
@@ -157,7 +158,9 @@ private struct MenuBarPopoverView: View {
                         }
                     }
                     .padding(.vertical, 6)
+                    .background(ScrollViewIndicatorHider(hidden: settings.hideScrollBars))
                 }
+                .scrollIndicators(settings.hideScrollBars ? .hidden : .automatic)
 
                 if let toast = store.toastMessage {
                     Text(toast)
@@ -235,6 +238,7 @@ private struct MenuBarPopoverView: View {
             .frame(height: 34)
         }
         .background(Theme.bgDetail)
+        .scrollIndicators(settings.hideScrollBars ? .hidden : .automatic)
         .onChange(of: store.isUnlocked) { _, unlocked in
             if !unlocked {
                 query = ""

@@ -77,24 +77,6 @@ function parseTabUrl(rawUrl) {
   }
 }
 
-async function copyTextFromPromise(textPromise) {
-  // ClipboardItem with a Promise preserves transient user activation across async calls in Safari.
-  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-    try {
-      const item = new ClipboardItem({
-        "text/plain": textPromise.then((t) => new Blob([t], { type: "text/plain" })),
-      });
-      await navigator.clipboard.write([item]);
-      return true;
-    } catch {
-      // Fall through to writeText
-    }
-  }
-  const text = await textPromise;
-  await navigator.clipboard.writeText(text);
-  return true;
-}
-
 async function init() {
   try {
     const [tab] = await api.tabs.query({ active: true, currentWindow: true });
@@ -366,25 +348,21 @@ function renderPasskeys(passkeys) {
 }
 
 async function copyField(entryId, field) {
-  let label = "Copied";
   try {
-    const valuePromise = nativeCall({ action: "get", entry_id: entryId }).then((res) => {
-      if (!res?.ok) throw new Error(res?.error || "Error");
-      if (field === "totp") {
-        const code = res.data?.totp?.code;
-        if (!code) throw new Error("No 2FA code");
-        label = `2FA copied (${res.data.totp.remaining_seconds}s)`;
-        return code;
-      }
-      if (field === "username") {
-        label = "Username copied";
-        return res.data?.username || "";
-      }
-      label = "Password copied";
-      return res.data?.password || "";
-    });
-    await copyTextFromPromise(valuePromise);
-    showToast(label);
+    // Secrets are copied natively by macOS host (Transient/Concealed/CurrentHostOnly + 30s auto-clear),
+    // never via browser navigator.clipboard.
+    const res = await nativeCall({ action: "copy_secret", entry_id: entryId, field });
+    if (!res?.ok) {
+      if (res?.error === "Vault is locked") showLock();
+      else showToast(res?.error || "Copy failed");
+      return;
+    }
+    if (field === "totp") {
+      const rem = res.data?.remaining_seconds;
+      showToast(rem != null ? `2FA copied (${rem}s, auto-clears)` : "2FA copied (auto-clears)");
+    } else {
+      showToast("Username copied");
+    }
   } catch (e) {
     showToast(e?.message || "Copy failed");
   }
@@ -428,7 +406,7 @@ async function fillEntry(entry) {
     return;
   }
 
-  const { username, password, totp } = res.data;
+  const { username, password } = res.data;
   let fillResult = { filledUser: false, filledPass: false };
   try {
     const injected = await api.scripting.executeScript({
@@ -506,11 +484,11 @@ async function fillEntry(entry) {
     return;
   }
 
-  if (totp?.code) {
-    try {
-      await navigator.clipboard.writeText(totp.code);
-      showToast("Filled + 2FA copied");
-    } catch {
+  if (entry.has_totp) {
+    const copyRes = await nativeCall({ action: "copy_secret", entry_id: entry.id, field: "totp" });
+    if (copyRes?.ok) {
+      showToast("Filled + 2FA copied (auto-clears)");
+    } else {
       showToast("Filled (click 2FA to copy code)");
     }
   } else {

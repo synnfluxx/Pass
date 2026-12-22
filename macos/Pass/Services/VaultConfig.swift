@@ -5,8 +5,11 @@ enum VaultConfig {
     // TODO(apple-dev-paid): Enable App Group container sharing once PassAutoFill is signed with a paid Apple Developer Team.
     static let appGroupID: String? = nil // "group.dev.mxwq.pass"
     static let vaultFileName = "vault.passvault"
+    static let settingsFileName = "settings.json"
     static let keychainService = "dev.mxwq.pass.vault-key"
     static let keychainAccount = "default-vault"
+    static let syncTokenService = "dev.mxwq.pass.sync-token"
+    static let syncTokenAccount = "default-sync-token"
 
     /// Thread-safe resolution of the real user home directory (even inside a sandboxed Safari extension).
     static let realHomeDirectory: String? = {
@@ -44,6 +47,33 @@ enum VaultConfig {
         return vaultURL.path
     }
 
+    static var sharedSettingsPath: String {
+        let dir = (sharedVaultPath as NSString).deletingLastPathComponent
+        return (dir as NSString).appendingPathComponent(settingsFileName)
+    }
+
+    static func readSharedAutoLockMinutes(defaultMinutes: Int = 10) -> Int {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: sharedSettingsPath)),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let mins = obj["autoLockMinutes"] as? Int,
+              mins >= 0 else {
+            return defaultMinutes
+        }
+        return mins
+    }
+
+    static func writeSharedAutoLockMinutes(_ minutes: Int) {
+        let payload: [String: Any] = ["autoLockMinutes": max(0, minutes)]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let url = URL(fileURLWithPath: sharedSettingsPath)
+        let dir = url.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? ensureVaultDirectory()
+        }
+        try? data.write(to: url, options: .atomic)
+        _ = chmod(url.path, 0o600)
+    }
+
     static var vaultURL: URL {
         vaultDirectoryURL.appendingPathComponent(vaultFileName)
     }
@@ -52,16 +82,42 @@ enum VaultConfig {
         vaultURL.path
     }
 
-    static func ensureVaultDirectory() {
+    /// Creates or validates the vault directory fail-closed: rejects symlinks, non-directories,
+    /// wrong owner, or permissions wider than 0700.
+    static func ensureVaultDirectory() throws {
         let dir = vaultDirectoryURL
-        if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(
+        var st = stat()
+        if lstat(dir.path, &st) == 0 {
+            let fileType = st.st_mode & S_IFMT
+            guard fileType == S_IFDIR else {
+                throw NSError(
+                    domain: "dev.mxwq.pass.storage",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Vault directory path is not a regular directory (symlink rejected)."]
+                )
+            }
+            guard st.st_uid == geteuid() else {
+                throw NSError(
+                    domain: "dev.mxwq.pass.storage",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Vault directory is not owned by the current user."]
+                )
+            }
+            if (st.st_mode & 0o077) != 0 {
+                guard chmod(dir.path, 0o700) == 0 else {
+                    throw NSError(
+                        domain: "dev.mxwq.pass.storage",
+                        code: 3,
+                        userInfo: [NSLocalizedDescriptionKey: "Vault directory permissions are too permissive and could not be restricted to 0700."]
+                    )
+                }
+            }
+        } else {
+            try FileManager.default.createDirectory(
                 at: dir,
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
-        } else {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         }
     }
 }

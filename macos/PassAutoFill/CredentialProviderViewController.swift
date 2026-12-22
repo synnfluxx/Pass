@@ -38,8 +38,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let rootView = AutoFillExtensionView(
             requestedDomains: requestedDomains,
             requestedRecordID: requestedRecordID,
-            onSelect: { [weak self] entry in
-                let cred = ASPasswordCredential(user: entry.username, password: entry.password)
+            onSelect: { [weak self] secret in
+                let cred = ASPasswordCredential(user: secret.username, password: secret.password)
                 self?.extensionContext.completeRequest(withSelectedCredential: cred, completionHandler: nil)
             },
             onCancel: { [weak self] in
@@ -76,10 +76,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 private struct AutoFillExtensionView: View {
     let requestedDomains: [String]
     let requestedRecordID: String?
-    let onSelect: (VaultEntry) -> Void
+    let onSelect: (EntrySecret) -> Void
     let onCancel: () -> Void
 
-    @State private var entries: [VaultEntry] = []
+    @State private var handle: VaultHandle?
+    @State private var summaries: [EntrySummary] = []
     @State private var isUnlocked = false
     @State private var isBusy = false
     @State private var hasBiometricKey = false
@@ -88,9 +89,9 @@ private struct AutoFillExtensionView: View {
     @State private var query = ""
     @State private var authTask: Task<Void, Never>?
 
-    private var filtered: [VaultEntry] {
+    private var filtered: [EntrySummary] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let base = entries.sorted { lhs, rhs in
+        let base = summaries.sorted { lhs, rhs in
             let lMatch = matchesDomain(lhs)
             let rMatch = matchesDomain(rhs)
             if lMatch != rMatch { return lMatch }
@@ -101,6 +102,7 @@ private struct AutoFillExtensionView: View {
             $0.title.lowercased().contains(q)
                 || $0.username.lowercased().contains(q)
                 || $0.website.lowercased().contains(q)
+                || $0.extraWebsites.contains { $0.lowercased().contains(q) }
         }
     }
 
@@ -110,10 +112,13 @@ private struct AutoFillExtensionView: View {
                 Text("Pass AutoFill")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button("Cancel", action: onCancel)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                Button("Cancel") {
+                    clearSession()
+                    onCancel()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -125,17 +130,17 @@ private struct AutoFillExtensionView: View {
                     .textFieldStyle(.plain)
                     .padding(10)
 
-                List(filtered, id: \.id) { entry in
+                List(filtered, id: \.id) { summary in
                     Button {
-                        onSelect(entry)
+                        provideOneShotSecret(for: summary.id)
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title).font(.system(size: 13, weight: .medium))
-                                Text(entry.username).font(.system(size: 11)).foregroundStyle(.secondary)
+                                Text(summary.title).font(.system(size: 13, weight: .medium))
+                                Text(summary.username).font(.system(size: 11)).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if matchesDomain(entry) {
+                            if matchesDomain(summary) {
                                 Text("Match")
                                     .font(.system(size: 10, weight: .medium))
                                     .padding(.horizontal, 6)
@@ -183,21 +188,50 @@ private struct AutoFillExtensionView: View {
             }
         }
         .onDisappear {
-            authTask?.cancel()
-            masterPassword = ""
-            entries = []
+            clearSession()
         }
     }
 
-    private func matchesDomain(_ entry: VaultEntry) -> Bool {
-        guard let entryHost = CredentialProviderViewController.extractHost(from: entry.website),
-              entryHost.contains(".") || entryHost == "localhost" else {
-            return false
+    private func clearSession() {
+        authTask?.cancel()
+        authTask = nil
+        masterPassword = ""
+        summaries = []
+        handle?.lock()
+        handle = nil
+        isUnlocked = false
+    }
+
+    private func matchesDomain(_ summary: EntrySummary) -> Bool {
+        let allSites = [summary.website] + summary.extraWebsites
+        return allSites.contains { site in
+            guard let entryHost = CredentialProviderViewController.extractHost(from: site),
+                  entryHost.contains(".") || entryHost == "localhost" else {
+                return false
+            }
+            return requestedDomains.contains { reqHost in
+                reqHost == entryHost
+                    || reqHost.hasSuffix(".\(entryHost)")
+                    || (reqHost.contains(".") && entryHost.hasSuffix(".\(reqHost)"))
+            }
         }
-        return requestedDomains.contains { reqHost in
-            reqHost == entryHost
-                || reqHost.hasSuffix(".\(entryHost)")
-                || (reqHost.contains(".") && entryHost.hasSuffix(".\(reqHost)"))
+    }
+
+    private func provideOneShotSecret(for entryID: String) {
+        guard let handle else {
+            errorMessage = "Vault is locked"
+            isUnlocked = false
+            return
+        }
+        do {
+            let secret = try handle.getEntrySecret(id: entryID)
+            clearSession()
+            onSelect(secret)
+        } catch PassError.Locked {
+            clearSession()
+            errorMessage = "Vault is locked"
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -210,18 +244,20 @@ private struct AutoFillExtensionView: View {
         authTask?.cancel()
         authTask = Task {
             do {
-                let keyData = try await KeychainService.shared.loadBiometricKey(reason: "AutoFill from Pass Vault")
-                guard !Task.isCancelled else { return }
-                let list = try await Task.detached(priority: .userInitiated) {
-                    let handle = try VaultHandle.openWithKey(path: path, rawKey: keyData)
-                    let items = try handle.listEntries()
-                    handle.lock()
-                    return items
+                let result = try await Task.detached(priority: .userInitiated) {
+                    var keyData = try await KeychainService.shared.loadBiometricKey(reason: "AutoFill from Pass Vault")
+                    defer { KeychainService.zeroize(&keyData) }
+                    let opened = try VaultHandle.openWithKey(path: path, rawKey: keyData)
+                    let items = try opened.listEntrySummaries(query: "")
+                    return (opened, items)
                 }.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    result.0.lock()
+                    return
+                }
                 await MainActor.run {
                     isBusy = false
-                    finishUnlock(list: list)
+                    finishUnlock(openedHandle: result.0, allSummaries: result.1)
                 }
             } catch KeychainError.canceled {
                 await MainActor.run { isBusy = false }
@@ -245,16 +281,18 @@ private struct AutoFillExtensionView: View {
         authTask?.cancel()
         authTask = Task {
             do {
-                let list = try await Task.detached(priority: .userInitiated) {
-                    let handle = try VaultHandle.openWithPassword(path: path, masterPassword: pw)
-                    let items = try handle.listEntries()
-                    handle.lock()
-                    return items
+                let result = try await Task.detached(priority: .userInitiated) {
+                    let opened = try VaultHandle.openWithPassword(path: path, masterPassword: pw)
+                    let items = try opened.listEntrySummaries(query: "")
+                    return (opened, items)
                 }.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    result.0.lock()
+                    return
+                }
                 await MainActor.run {
                     isBusy = false
-                    finishUnlock(list: list)
+                    finishUnlock(openedHandle: result.0, allSummaries: result.1)
                 }
             } catch {
                 await MainActor.run {
@@ -265,14 +303,23 @@ private struct AutoFillExtensionView: View {
         }
     }
 
-    private func finishUnlock(list: [VaultEntry]) {
+    private func finishUnlock(openedHandle: VaultHandle, allSummaries: [EntrySummary]) {
+        // Restrict AutoFill list strictly to domain-matching summaries when domains were requested.
+        let scoped = requestedDomains.isEmpty
+            ? allSummaries
+            : allSummaries.filter { matchesDomain($0) }
+        let displayList = scoped.isEmpty ? allSummaries : scoped
+
+        handle?.lock()
+        handle = openedHandle
+
         if let requestedRecordID,
-           let exact = list.first(where: { $0.id == requestedRecordID }),
+           let exact = displayList.first(where: { $0.id == requestedRecordID }),
            matchesDomain(exact) {
-            onSelect(exact)
+            provideOneShotSecret(for: exact.id)
             return
         }
-        entries = list
+        summaries = displayList
         isUnlocked = true
     }
 }

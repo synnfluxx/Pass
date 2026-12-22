@@ -749,6 +749,7 @@ dependencies = [
  "argon2",
  "chacha20poly1305",
  "hmac",
+ "libc",
  "p256",
  "psl",
  "rand_core",

@@ -119,7 +119,8 @@ pub fn parse_totp_input(input: &str) -> Result<TotpConfig, String> {
             }
         }
 
-        let secret_str = secret_b32.ok_or_else(|| "Missing secret parameter in otpauth URI".to_string())?;
+        let secret_str =
+            secret_b32.ok_or_else(|| "Missing secret parameter in otpauth URI".to_string())?;
         let secret = decode_base32(&secret_str)?;
         return Ok(TotpConfig {
             secret: Zeroizing::new(secret),
@@ -160,12 +161,14 @@ pub fn generate_totp_at(input: &str, unix_seconds: u64) -> Result<TotpCode, Stri
             Zeroizing::new(mac.finalize().into_bytes().to_vec())
         }
         TotpAlgorithm::Sha256 => {
-            let mut mac = HmacSha256::new_from_slice(&cfg.secret).map_err(|_| "HMAC init failed")?;
+            let mut mac =
+                HmacSha256::new_from_slice(&cfg.secret).map_err(|_| "HMAC init failed")?;
             mac.update(&counter_bytes);
             Zeroizing::new(mac.finalize().into_bytes().to_vec())
         }
         TotpAlgorithm::Sha512 => {
-            let mut mac = HmacSha512::new_from_slice(&cfg.secret).map_err(|_| "HMAC init failed")?;
+            let mut mac =
+                HmacSha512::new_from_slice(&cfg.secret).map_err(|_| "HMAC init failed")?;
             mac.update(&counter_bytes);
             Zeroizing::new(mac.finalize().into_bytes().to_vec())
         }
@@ -285,7 +288,8 @@ mod tests {
 
         // RFC 6238 SHA-512 vector (64 bytes "1234567890" x6 + "1234", 8 digits, t=59 -> 90693936)
         let sha512_b32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA=";
-        let sha512_uri = format!("otpauth://totp/Test?secret={sha512_b32}&algorithm=SHA512&digits=8&period=30");
+        let sha512_uri =
+            format!("otpauth://totp/Test?secret={sha512_b32}&algorithm=SHA512&digits=8&period=30");
         assert_eq!(generate_totp_at(&sha512_uri, 59).unwrap().code, "90693936");
 
         // Apple Passwords variants: no slash before `?`, `apple-otpauth://`, `+` spaces, empty params

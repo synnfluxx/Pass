@@ -9,30 +9,92 @@ struct FolderTreeNode: Identifiable {
     let name: String
     let depth: Int
     let children: [FolderTreeNode]
-    let entries: [VaultEntry]
+    let entries: [EntrySummary]
     let totalEntryCount: Int
 
     var id: String { path.lowercased() }
+}
+
+enum BackupRestoreResult {
+    case merged(UInt32)
+    case needsPassword(Data)
+    case cancelled
+    case failed(String)
 }
 
 @MainActor
 @Observable
 final class VaultStore {
     static let shared = VaultStore()
+    private static let maxImportFileBytes = 16 * 1024 * 1024
 
     var isUnlocked = false
     var hasExistingVault = false
-    var entries: [VaultEntry] = []
-    var passkeys: [PasskeySummary] = []
-    var savedFolders: [String] = []
+    @ObservationIgnored private var isBatchUpdating = false
+    /// Metadata-only summaries; never stores passwords, TOTP secrets, or notes in list state.
+    var entries: [EntrySummary] = [] {
+        didSet {
+            if !isBatchUpdating { rebuildAllCaches() }
+        }
+    }
+    var passkeys: [PasskeySummary] = [] {
+        didSet {
+            if !isBatchUpdating { rebuildSearchCaches() }
+        }
+    }
+    var savedFolders: [String] = [] {
+        didSet {
+            if !isBatchUpdating { rebuildAllCaches() }
+        }
+    }
+    /// Cached derived collections rebuilt only when entries/folders/searchQuery change.
+    private(set) var folders: [String] = []
+    private(set) var frequentUsernames: [String] = []
+    private(set) var filteredEntries: [EntrySummary] = []
+    private(set) var rootEntries: [EntrySummary] = []
+    private(set) var folderTree: [FolderTreeNode] = []
+    private(set) var filteredPasskeys: [PasskeySummary] = []
+
     var collapsedFolders: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "pass.collapsedFolders") ?? [])
-    var searchQuery = ""
+    var searchQuery = "" {
+        didSet {
+            if oldValue != searchQuery {
+                rebuildSearchCaches()
+                refreshSelectedEntryDetail()
+            }
+        }
+    }
     var selectedFolder: String? = nil
-    var selectedEntryID: String?
+    var selectedEntryID: String? {
+        didSet {
+            if oldValue != selectedEntryID {
+                selectedEntryDetail = nil
+                refreshSelectedEntryDetail()
+            }
+        }
+    }
+    /// Full entry loaded strictly on demand for the currently selected item and cleared on selection/lock/mode changes.
+    private(set) var selectedEntryDetail: VaultEntry?
     var isEditing = false
-    var isCreating = false
+    var isCreating = false {
+        didSet {
+            if isCreating {
+                selectedEntryDetail = nil
+            } else if oldValue && !isShowingSettings {
+                refreshSelectedEntryDetail()
+            }
+        }
+    }
     var isCreatingFolder = false
-    var isShowingSettings = false
+    var isShowingSettings = false {
+        didSet {
+            if isShowingSettings {
+                selectedEntryDetail = nil
+            } else if oldValue && !isCreating {
+                refreshSelectedEntryDetail()
+            }
+        }
+    }
     var isBusy = false
     var errorMessage: String?
     var toastMessage: String?
@@ -40,10 +102,21 @@ final class VaultStore {
     var biometryHardwareBacked = false
     var shouldAutoPromptBiometry = true
 
+    var isSyncConfigured = false
+    var isSyncing = false
+    var syncErrorMessage: String?
+    var syncLastSyncedAt: Date?
+    var syncNeedsNewPassword: PendingPasswordRotation?
+    var syncUnauthorized = false
+
     private var handle: VaultHandle?
     private var authTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
+    private var syncTask: Task<Void, Never>?
+    private var syncDebounceTask: Task<Void, Never>?
+    private var syncLocalDirty = false
+    private var syncPendingResync = false
     private var lockEpoch: UInt64 = 0
     private var sleepObserver: NSObjectProtocol?
     private var screenLockObserver: NSObjectProtocol?
@@ -74,7 +147,10 @@ final class VaultStore {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.syncIfExternalChanges() }
+            Task { @MainActor in
+                self?.syncIfExternalChanges()
+                self?.syncNow(manual: false)
+            }
         }
     }
 
@@ -105,140 +181,97 @@ final class VaultStore {
             if try handle.syncFromDisk() {
                 reloadEntries(selectID: selectedEntryID)
             }
-        } catch PassError.Locked {
+        } catch {
+            // Fail closed on lock epoch bump, vault deletion, or external tampering.
             lock(bumpGlobalEpoch: false)
-        } catch {}
+        }
     }
 
-    var folders: [String] {
-        var seen: [String: String] = [:]
+    private func setSnapshot(
+        entries: [EntrySummary],
+        passkeys: [PasskeySummary],
+        savedFolders: [String]
+    ) {
+        isBatchUpdating = true
+        self.entries = entries
+        self.passkeys = passkeys
+        self.savedFolders = savedFolders
+        isBatchUpdating = false
+        rebuildAllCaches()
+    }
+
+    private func rebuildAllCaches() {
+        var seenFolders: [String: String] = [:]
         for folder in savedFolders {
             let trimmed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let key = trimmed.lowercased()
-            if seen[key] == nil {
-                seen[key] = trimmed
+            if seenFolders[key] == nil {
+                seenFolders[key] = trimmed
             }
         }
+        var usernameCounts: [String: (display: String, count: Int)] = [:]
         for entry in entries {
-            let trimmed = entry.folder.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let key = trimmed.lowercased()
-            if seen[key] == nil {
-                seen[key] = trimmed
+            let trimmedFolder = entry.folder.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedFolder.isEmpty {
+                let fKey = trimmedFolder.lowercased()
+                if seenFolders[fKey] == nil {
+                    seenFolders[fKey] = trimmedFolder
+                }
+            }
+            let trimmedUser = entry.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedUser.isEmpty {
+                let uKey = trimmedUser.lowercased()
+                if var existing = usernameCounts[uKey] {
+                    existing.count += 1
+                    usernameCounts[uKey] = existing
+                } else {
+                    usernameCounts[uKey] = (trimmedUser, 1)
+                }
             }
         }
-        return seen.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    func entryCount(inFolder folder: String) -> Int {
-        entries.filter {
-            $0.folder.trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(folder) == .orderedSame
-        }.count
-    }
-
-    /// Top most frequently used usernames, emails, and phone numbers across the vault.
-    var frequentUsernames: [String] {
-        var counts: [String: (display: String, count: Int)] = [:]
-        for entry in entries {
-            let trimmed = entry.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let key = trimmed.lowercased()
-            if var existing = counts[key] {
-                existing.count += 1
-                counts[key] = existing
-            } else {
-                counts[key] = (trimmed, 1)
-            }
+        folders = seenFolders.values.sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }
-        return counts.values
+        frequentUsernames = usernameCounts.values
             .sorted { lhs, rhs in
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
                 return lhs.display.localizedCaseInsensitiveCompare(rhs.display) == .orderedAscending
             }
             .prefix(6)
             .map(\.display)
+
+        rebuildSearchCaches()
     }
 
-    static func identifierKind(for raw: String) -> (label: String, icon: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains("@"), let at = trimmed.firstIndex(of: "@"),
-           trimmed[trimmed.index(after: at)...].contains(".") {
-            return ("EMAIL", "envelope.fill")
-        }
-        let digits = trimmed.filter(\.isNumber)
-        let allowedPhoneChars = CharacterSet(charactersIn: "0123456789+()- .")
-        if digits.count >= 7,
-           trimmed.unicodeScalars.allSatisfy({ allowedPhoneChars.contains($0) }) {
-            return ("PHONE", "phone.fill")
-        }
-        return ("USERNAME", "person.fill")
-    }
-
-    func isFolderExpanded(_ path: String) -> Bool {
-        if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return true
-        }
-        return !collapsedFolders.contains(path.lowercased())
-    }
-
-    func toggleFolder(_ path: String) {
-        let key = path.lowercased()
-        if collapsedFolders.contains(key) {
-            collapsedFolders.remove(key)
+    private func rebuildSearchCaches() {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered: [EntrySummary]
+        if q.isEmpty {
+            filtered = entries
         } else {
-            collapsedFolders.insert(key)
-        }
-        UserDefaults.standard.set(Array(collapsedFolders), forKey: "pass.collapsedFolders")
-    }
-
-    func expandFolder(_ path: String) {
-        let parts = path.split(separator: "/").map(String.init)
-        guard !parts.isEmpty else { return }
-        var acc = ""
-        var changed = false
-        for seg in parts {
-            acc = acc.isEmpty ? seg : "\(acc)/\(seg)"
-            if collapsedFolders.remove(acc.lowercased()) != nil {
-                changed = true
+            filtered = entries.filter {
+                $0.title.lowercased().contains(q)
+                    || $0.subtitle.lowercased().contains(q)
+                    || $0.username.lowercased().contains(q)
+                    || $0.website.lowercased().contains(q)
+                    || $0.extraWebsites.contains { $0.lowercased().contains(q) }
+                    || $0.category.lowercased().contains(q)
+                    || $0.folder.lowercased().contains(q)
             }
         }
-        if changed {
-            UserDefaults.standard.set(Array(collapsedFolders), forKey: "pass.collapsedFolders")
-        }
-    }
-
-    var filteredEntries: [VaultEntry] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return entries }
-        return entries.filter {
-            $0.title.lowercased().contains(q)
-                || $0.subtitle.lowercased().contains(q)
-                || $0.username.lowercased().contains(q)
-                || $0.website.lowercased().contains(q)
-                || $0.extraWebsites.contains { $0.lowercased().contains(q) }
-                || $0.category.lowercased().contains(q)
-                || $0.folder.lowercased().contains(q)
-        }
-    }
-
-    var rootEntries: [VaultEntry] {
-        filteredEntries.filter {
+        filteredEntries = filtered
+        rootEntries = filtered.filter {
             $0.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-    }
 
-    var folderTree: [FolderTreeNode] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var entriesByFolder: [String: [VaultEntry]] = [:]
-        for entry in filteredEntries {
+        var entriesByFolder: [String: [EntrySummary]] = [:]
+        for entry in filtered {
             let norm = Self.normalizeFolderPath(entry.folder)
             guard !norm.isEmpty else { continue }
             entriesByFolder[norm.lowercased(), default: []].append(entry)
         }
 
-        // Collect every folder path and its ancestors
         var canonicalByKey: [String: String] = [:]
         var childrenByParent: [String: [String]] = [:]
 
@@ -291,7 +324,73 @@ final class VaultStore {
             let nb = canonicalByKey[b] ?? b
             return na.localizedCaseInsensitiveCompare(nb) == .orderedAscending
         }
-        return topKeys.compactMap { build(key: $0, depth: 0) }
+        folderTree = topKeys.compactMap { build(key: $0, depth: 0) }
+
+        if q.isEmpty {
+            filteredPasskeys = passkeys
+        } else {
+            filteredPasskeys = passkeys.filter {
+                $0.rpName.lowercased().contains(q)
+                    || $0.rpId.lowercased().contains(q)
+                    || $0.userName.lowercased().contains(q)
+                    || $0.userDisplayName.lowercased().contains(q)
+            }
+        }
+    }
+
+    func entryCount(inFolder folder: String) -> Int {
+        entries.filter {
+            $0.folder.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(folder) == .orderedSame
+        }.count
+    }
+
+    static func identifierKind(for raw: String) -> (label: String, icon: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("@"), let at = trimmed.firstIndex(of: "@"),
+           trimmed[trimmed.index(after: at)...].contains(".") {
+            return ("EMAIL", "envelope.fill")
+        }
+        let digits = trimmed.filter(\.isNumber)
+        let allowedPhoneChars = CharacterSet(charactersIn: "0123456789+()- .")
+        if digits.count >= 7,
+           trimmed.unicodeScalars.allSatisfy({ allowedPhoneChars.contains($0) }) {
+            return ("PHONE", "phone.fill")
+        }
+        return ("USERNAME", "person.fill")
+    }
+
+    func isFolderExpanded(_ path: String) -> Bool {
+        if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return !collapsedFolders.contains(path.lowercased())
+    }
+
+    func toggleFolder(_ path: String) {
+        let key = path.lowercased()
+        if collapsedFolders.contains(key) {
+            collapsedFolders.remove(key)
+        } else {
+            collapsedFolders.insert(key)
+        }
+        UserDefaults.standard.set(Array(collapsedFolders), forKey: "pass.collapsedFolders")
+    }
+
+    func expandFolder(_ path: String) {
+        let parts = path.split(separator: "/").map(String.init)
+        guard !parts.isEmpty else { return }
+        var acc = ""
+        var changed = false
+        for seg in parts {
+            acc = acc.isEmpty ? seg : "\(acc)/\(seg)"
+            if collapsedFolders.remove(acc.lowercased()) != nil {
+                changed = true
+            }
+        }
+        if changed {
+            UserDefaults.standard.set(Array(collapsedFolders), forKey: "pass.collapsedFolders")
+        }
     }
 
     private static func normalizeFolderPath(_ raw: String) -> String {
@@ -301,33 +400,287 @@ final class VaultStore {
             .joined(separator: "/")
     }
 
-    var filteredPasskeys: [PasskeySummary] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return passkeys }
-        return passkeys.filter {
-            $0.rpName.lowercased().contains(q)
-                || $0.rpId.lowercased().contains(q)
-                || $0.userName.lowercased().contains(q)
-                || $0.userDisplayName.lowercased().contains(q)
+    var selectedEntry: VaultEntry? {
+        guard isUnlocked, !isCreating, !isShowingSettings else { return nil }
+        guard let targetID = resolvedSelectedEntryID else { return nil }
+        if selectedEntryDetail?.id == targetID {
+            return selectedEntryDetail
         }
+        return nil
     }
 
-    var selectedEntry: VaultEntry? {
+    private var resolvedSelectedEntryID: String? {
         if let selectedEntryID,
-           let match = filteredEntries.first(where: { $0.id == selectedEntryID }) {
-            return match
+           filteredEntries.contains(where: { $0.id == selectedEntryID }) {
+            return selectedEntryID
         }
-        return filteredEntries.first
+        return filteredEntries.first?.id
+    }
+
+    private func refreshSelectedEntryDetail() {
+        guard isUnlocked, !isCreating, !isShowingSettings, let handle else {
+            selectedEntryDetail = nil
+            return
+        }
+        guard let targetID = resolvedSelectedEntryID else {
+            selectedEntryDetail = nil
+            return
+        }
+        do {
+            selectedEntryDetail = try handle.getEntry(id: targetID)
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+        } catch {
+            selectedEntryDetail = nil
+        }
     }
 
     var canUseTouchID: Bool {
-        KeychainService.shared.isBiometryAvailable
+        KeychainService.shared.isBiometryHardwarePresent || biometryEnabled
+    }
+
+    var biometryStatusNote: String? {
+        KeychainService.shared.biometryUnavailableReason
     }
 
     func refreshStatus() {
         hasExistingVault = vaultExists(path: VaultConfig.vaultPath)
         biometryEnabled = KeychainService.shared.hasStoredBiometricKey
         biometryHardwareBacked = KeychainService.shared.isHardwareBacked
+        refreshSyncConfigState()
+    }
+
+    func refreshSyncConfigState() {
+        let url = AppSettings.shared.syncServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSyncConfigured = !url.isEmpty && KeychainService.shared.hasSyncToken
+        syncLastSyncedAt = AppSettings.shared.syncLastSyncedAt
+    }
+
+    func configureSync(
+        serverURL: String,
+        token: String,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try SyncService.validateEndpoint(baseURLString: trimmedURL)
+            guard !trimmedToken.isEmpty else {
+                throw SyncClientError.invalidURL("Device token cannot be empty.")
+            }
+            try KeychainService.shared.saveSyncToken(trimmedToken)
+            AppSettings.shared.syncServerURL = trimmedURL
+            AppSettings.shared.syncLastETag = nil
+            syncUnauthorized = false
+            syncErrorMessage = nil
+            syncNeedsNewPassword = nil
+            syncLocalDirty = true
+            refreshSyncConfigState()
+            if isUnlocked {
+                syncNow(manual: true)
+            }
+            completion(.success(()))
+        } catch {
+            completion(.failure(error))
+        }
+    }
+
+    func disconnectSync() {
+        syncDebounceTask?.cancel()
+        syncDebounceTask = nil
+        syncTask?.cancel()
+        syncTask = nil
+        KeychainService.shared.deleteSyncToken()
+        AppSettings.shared.syncServerURL = ""
+        AppSettings.shared.syncLastSyncedAt = nil
+        AppSettings.shared.syncLastETag = nil
+        isSyncing = false
+        syncLocalDirty = false
+        syncPendingResync = false
+        syncErrorMessage = nil
+        syncNeedsNewPassword = nil
+        syncUnauthorized = false
+        refreshSyncConfigState()
+        showToast("Sync disconnected")
+    }
+
+    func scheduleSyncAfterMutation() {
+        guard isUnlocked, isSyncConfigured, !syncUnauthorized else { return }
+        syncLocalDirty = true
+        syncDebounceTask?.cancel()
+        let epoch = lockEpoch
+        syncDebounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, self.isUnlocked, self.lockEpoch == epoch else { return }
+            self.syncNow(manual: false)
+        }
+    }
+
+    func syncNow(manual: Bool = true) {
+        guard isUnlocked, let handle else { return }
+        refreshSyncConfigState()
+        guard isSyncConfigured else { return }
+        if syncUnauthorized && !manual { return }
+        if syncNeedsNewPassword != nil && !manual { return }
+
+        if isSyncing {
+            syncPendingResync = true
+            return
+        }
+
+        let serverURL = AppSettings.shared.syncServerURL
+        guard let token = KeychainService.shared.loadSyncToken() else {
+            refreshSyncConfigState()
+            return
+        }
+
+        syncDebounceTask?.cancel()
+        syncDebounceTask = nil
+        isSyncing = true
+        syncErrorMessage = nil
+        if manual {
+            syncUnauthorized = false
+        }
+
+        let epoch = lockEpoch
+        let dirty = syncLocalDirty
+        let cachedETag = AppSettings.shared.syncLastETag
+        syncLocalDirty = false
+
+        syncTask = Task { [weak self] in
+            let outcome = await SyncService.shared.sync(
+                handle: handle,
+                baseURLString: serverURL,
+                token: token,
+                cachedETag: cachedETag,
+                localDirty: dirty
+            )
+            guard let self, !Task.isCancelled, self.lockEpoch == epoch else { return }
+            self.applySyncOutcome(outcome, manual: manual)
+        }
+    }
+
+    func completeSyncPasswordRotation(
+        newPassword: String,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        guard isUnlocked, let handle, let pending = syncNeedsNewPassword else {
+            completion(.failure(PassError.Locked(message: "Vault is locked or no password rotation pending")))
+            return
+        }
+        guard let token = KeychainService.shared.loadSyncToken() else {
+            completion(.failure(SyncClientError.unauthorized))
+            return
+        }
+        let serverURL = AppSettings.shared.syncServerURL
+        let reSaveTouchID = biometryEnabled
+        let epoch = lockEpoch
+        isSyncing = true
+
+        Task { [weak self] in
+            let result = await SyncService.shared.completePasswordRotation(
+                handle: handle,
+                baseURLString: serverURL,
+                token: token,
+                pending: pending,
+                newPassword: newPassword
+            )
+            guard let self, self.lockEpoch == epoch else { return }
+
+            switch result {
+            case .failure(let error):
+                self.isSyncing = false
+                completion(.failure(error))
+            case .success(let outcome):
+                if reSaveTouchID {
+                    var exported = try? handle.exportKeyForKeychain(currentPassword: newPassword)
+                    defer {
+                        if var k = exported {
+                            KeychainService.zeroize(&k)
+                            exported = nil
+                        }
+                    }
+                    if let keyData = exported {
+                        do {
+                            try KeychainService.shared.saveBiometricKey(keyData)
+                            self.biometryHardwareBacked = KeychainService.shared.isHardwareBacked
+                        } catch {
+                            KeychainService.shared.deleteBiometricKey()
+                            self.biometryEnabled = false
+                            self.biometryHardwareBacked = false
+                        }
+                    }
+                }
+                self.syncNeedsNewPassword = nil
+                self.reloadEntries(selectID: self.selectedEntryID)
+                self.applySyncOutcome(outcome, manual: true)
+                completion(.success(()))
+            }
+        }
+    }
+
+    private func applySyncOutcome(_ outcome: SyncOutcome, manual: Bool) {
+        isSyncing = false
+        switch outcome {
+        case .synced(let pulled, let pushed, let etag):
+            AppSettings.shared.syncLastETag = etag
+            let now = Date()
+            AppSettings.shared.syncLastSyncedAt = now
+            syncLastSyncedAt = now
+            syncErrorMessage = nil
+            syncUnauthorized = false
+            syncNeedsNewPassword = nil
+            if pulled > 0 {
+                reloadEntries(selectID: selectedEntryID)
+            }
+            if manual {
+                if pulled > 0 && pushed {
+                    showToast("Synced (\(pulled) pulled, changes pushed)")
+                } else if pulled > 0 {
+                    showToast("Synced (\(pulled) change\(pulled == 1 ? "" : "s") pulled)")
+                } else if pushed {
+                    showToast("Vault uploaded to sync server")
+                } else {
+                    showToast("Already up to date")
+                }
+            }
+        case .upToDate:
+            let now = Date()
+            AppSettings.shared.syncLastSyncedAt = now
+            syncLastSyncedAt = now
+            syncErrorMessage = nil
+            syncUnauthorized = false
+            if manual {
+                showToast("Already up to date")
+            }
+        case .needsNewMasterPassword(let pending):
+            syncNeedsNewPassword = pending
+            syncErrorMessage = "Master password was changed on another device. Enter the new password to sync."
+            if manual {
+                showToast("New master password required for sync")
+            }
+        case .unauthorized:
+            syncUnauthorized = true
+            syncErrorMessage = "Sync token was revoked or rejected. Reconnect in Settings."
+            if manual {
+                showToast("Sync unauthorized — check token")
+            }
+        case .vaultLocked:
+            lock(bumpGlobalEpoch: false)
+        case .failed(let msg):
+            // Network/server errors never block local work.
+            syncErrorMessage = msg
+            if manual {
+                showToast(msg)
+            }
+        }
+
+        if syncPendingResync {
+            syncPendingResync = false
+            if isUnlocked && isSyncConfigured && !syncUnauthorized && syncNeedsNewPassword == nil {
+                syncNow(manual: false)
+            }
+        }
     }
 
     func openSettings() {
@@ -351,7 +704,13 @@ final class VaultStore {
         errorMessage = nil
         isBusy = true
         shouldAutoPromptBiometry = false
-        VaultConfig.ensureVaultDirectory()
+        do {
+            try VaultConfig.ensureVaultDirectory()
+        } catch {
+            errorMessage = error.localizedDescription
+            isBusy = false
+            return
+        }
         let path = VaultConfig.vaultPath
         let epoch = lockEpoch
 
@@ -363,11 +722,22 @@ final class VaultStore {
                     if seedSamples {
                         try created.seedSampleEntries()
                     }
-                    let list = try created.listEntries()
+                    let list = try created.listEntrySummaries(query: "")
                     let pkList = try created.listPasskeys()
-                    let keyData: Data? = enableTouchID ? try created.exportDerivedKey() : nil
-                    return (created, list, pkList, keyData)
+                    let folderList = try created.listFolders()
+                    let keyData: Data? = enableTouchID
+                        ? try created.exportKeyForKeychain(currentPassword: masterPassword)
+                        : nil
+                    return (created, list, pkList, folderList, keyData)
                 }.value
+
+                var exportedKey = result.4
+                defer {
+                    if var k = exportedKey {
+                        KeychainService.zeroize(&k)
+                        exportedKey = nil
+                    }
+                }
 
                 guard !Task.isCancelled, self.lockEpoch == epoch else {
                     result.0.lock()
@@ -376,21 +746,22 @@ final class VaultStore {
                 }
 
                 self.handle = result.0
-                self.entries = result.1
-                self.passkeys = result.2
-                self.selectedEntryID = result.1.first(where: { $0.title == "Framer" })?.id ?? result.1.first?.id
+                self.setSnapshot(entries: result.1, passkeys: result.2, savedFolders: result.3)
                 self.hasExistingVault = true
                 self.isUnlocked = true
                 self.isBusy = false
+                self.selectedEntryID = result.1.first(where: { $0.title == "Framer" })?.id ?? result.1.first?.id
+                self.refreshSelectedEntryDetail()
                 self.startIdleMonitor()
+                self.syncNow(manual: false)
 
-                if let keyData = result.3 {
+                if let keyData = exportedKey {
                     do {
                         try KeychainService.shared.saveBiometricKey(keyData)
                         self.biometryEnabled = true
                         self.biometryHardwareBacked = KeychainService.shared.isHardwareBacked
                     } catch {
-                        self.showToast("Vault created (Touch ID unavailable)")
+                        self.showToast("Vault created (Touch ID requires hardware Keychain ACL)")
                     }
                 }
             } catch PassError.WeakPassword(let reason) {
@@ -406,6 +777,12 @@ final class VaultStore {
     func unlock(masterPassword: String) {
         guard !isBusy, !masterPassword.isEmpty else { return }
         errorMessage = nil
+        do {
+            try VaultConfig.ensureVaultDirectory()
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
         isBusy = true
         shouldAutoPromptBiometry = false
         let path = VaultConfig.vaultPath
@@ -416,9 +793,10 @@ final class VaultStore {
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     let opened = try VaultHandle.openWithPassword(path: path, masterPassword: masterPassword)
-                    let list = try opened.listEntries()
+                    let list = try opened.listEntrySummaries(query: "")
                     let pkList = try opened.listPasskeys()
-                    return (opened, list, pkList)
+                    let folderList = try opened.listFolders()
+                    return (opened, list, pkList, folderList)
                 }.value
 
                 guard !Task.isCancelled, self.lockEpoch == epoch else {
@@ -428,15 +806,16 @@ final class VaultStore {
                 }
 
                 self.handle = result.0
-                self.entries = result.1
-                self.passkeys = result.2
-                self.selectedEntryID = result.1.first?.id
+                self.setSnapshot(entries: result.1, passkeys: result.2, savedFolders: result.3)
                 self.isUnlocked = true
                 self.isBusy = false
                 self.errorMessage = nil
+                self.selectedEntryID = result.1.first?.id
+                self.refreshSelectedEntryDetail()
                 self.biometryEnabled = KeychainService.shared.hasStoredBiometricKey
                 self.biometryHardwareBacked = KeychainService.shared.isHardwareBacked
                 self.startIdleMonitor()
+                self.syncNow(manual: false)
             } catch PassError.NotFound {
                 self.errorMessage = "Vault file not found."
                 self.isBusy = false
@@ -444,10 +823,10 @@ final class VaultStore {
                 self.errorMessage = "Wrong master password."
                 self.isBusy = false
             } catch PassError.Storage(let msg) {
-                self.errorMessage = "Storage error: \(msg)"
+                self.errorMessage = Self.formatStorageError(msg)
                 self.isBusy = false
             } catch PassError.Serialization {
-                self.errorMessage = "Vault file is corrupted (a .bak backup may exist)."
+                self.errorMessage = "Vault file is corrupted or unsupported. Restore from an encrypted backup if you have one."
                 self.isBusy = false
             } catch PassError.Crypto(let msg) {
                 self.errorMessage = "Crypto error: \(msg)"
@@ -462,6 +841,12 @@ final class VaultStore {
     func unlockWithTouchID() {
         guard !isBusy else { return }
         errorMessage = nil
+        do {
+            try VaultConfig.ensureVaultDirectory()
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
         isBusy = true
         shouldAutoPromptBiometry = false
         let path = VaultConfig.vaultPath
@@ -470,16 +855,14 @@ final class VaultStore {
         authTask?.cancel()
         authTask = Task {
             do {
-                let keyData = try await KeychainService.shared.loadBiometricKey()
-                guard !Task.isCancelled, self.lockEpoch == epoch else {
-                    self.isBusy = false
-                    return
-                }
                 let result = try await Task.detached(priority: .userInitiated) {
+                    var keyData = try await KeychainService.shared.loadBiometricKey()
+                    defer { KeychainService.zeroize(&keyData) }
                     let opened = try VaultHandle.openWithKey(path: path, rawKey: keyData)
-                    let list = try opened.listEntries()
+                    let list = try opened.listEntrySummaries(query: "")
                     let pkList = try opened.listPasskeys()
-                    return (opened, list, pkList)
+                    let folderList = try opened.listFolders()
+                    return (opened, list, pkList, folderList)
                 }.value
 
                 guard !Task.isCancelled, self.lockEpoch == epoch else {
@@ -489,20 +872,21 @@ final class VaultStore {
                 }
 
                 self.handle = result.0
-                self.entries = result.1
-                self.passkeys = result.2
-                self.selectedEntryID = result.1.first?.id
+                self.setSnapshot(entries: result.1, passkeys: result.2, savedFolders: result.3)
                 self.isUnlocked = true
                 self.isBusy = false
                 self.errorMessage = nil
+                self.selectedEntryID = result.1.first?.id
+                self.refreshSelectedEntryDetail()
                 self.startIdleMonitor()
+                self.syncNow(manual: false)
             } catch KeychainError.canceled {
                 self.isBusy = false
             } catch PassError.InvalidPassword {
                 self.errorMessage = "Stored Touch ID key is outdated. Unlock with master password."
                 self.isBusy = false
             } catch PassError.Storage(let msg) {
-                self.errorMessage = "Storage error: \(msg)"
+                self.errorMessage = Self.formatStorageError(msg)
                 self.isBusy = false
             } catch {
                 self.errorMessage = error.localizedDescription
@@ -523,19 +907,35 @@ final class VaultStore {
         let reSaveTouchID = biometryEnabled
         Task {
             do {
-                let newKey: Data? = try await Task.detached(priority: .userInitiated) {
+                var newKey: Data? = try await Task.detached(priority: .userInitiated) {
                     try handle.changeMasterPassword(
                         currentPassword: currentPassword,
                         newPassword: newPassword
                     )
-                    return reSaveTouchID ? try handle.exportDerivedKey() : nil
+                    return reSaveTouchID
+                        ? try handle.exportKeyForKeychain(currentPassword: newPassword)
+                        : nil
                 }.value
+                defer {
+                    if var k = newKey {
+                        KeychainService.zeroize(&k)
+                        newKey = nil
+                    }
+                }
 
-                if let newKey {
-                    try? KeychainService.shared.saveBiometricKey(newKey)
-                    self.biometryHardwareBacked = KeychainService.shared.isHardwareBacked
+                if let keyToSave = newKey {
+                    do {
+                        try KeychainService.shared.saveBiometricKey(keyToSave)
+                        self.biometryHardwareBacked = KeychainService.shared.isHardwareBacked
+                    } catch {
+                        KeychainService.shared.deleteBiometricKey()
+                        self.biometryEnabled = false
+                        self.biometryHardwareBacked = false
+                    }
                 }
                 self.showToast("Master password updated")
+                self.syncLocalDirty = true
+                self.syncNow(manual: false)
                 completion(.success(()))
             } catch {
                 completion(.failure(error))
@@ -557,7 +957,7 @@ final class VaultStore {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
-            let content = try String(contentsOf: url, encoding: .utf8)
+            let content = try Self.readBoundedUTF8File(at: url, maxBytes: Self.maxImportFileBytes)
             let ext = url.pathExtension.lowercased()
             let summary: ImportSummary
             if ext == "json" {
@@ -567,6 +967,9 @@ final class VaultStore {
             }
             reloadEntries(selectID: selectedEntryID)
             showToast("Imported \(summary.importedEntries) passwords")
+            if summary.importedEntries > 0 || summary.importedPasskeys > 0 {
+                scheduleSyncAfterMutation()
+            }
             completion(.success(summary))
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
@@ -586,9 +989,107 @@ final class VaultStore {
         do {
             try handle.exportEncryptedBackup(destPath: url.path)
             showToast("Encrypted backup saved")
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
         } catch {
             showToast(error.localizedDescription)
         }
+    }
+
+    func restoreOrMergeBackup(completion: @escaping (BackupRestoreResult) -> Void) {
+        guard handle != nil else {
+            completion(.failed("Vault is locked."))
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Restore or Merge Encrypted Backup"
+        panel.message = "Select a .passvault backup file. Its entries, folders, and passkeys will be merged into your vault."
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else {
+            completion(.cancelled)
+            return
+        }
+        do {
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values.isRegularFile ?? true else {
+                completion(.failed("Selected path is not a regular file."))
+                return
+            }
+            if let size = values.fileSize, size > Self.maxImportFileBytes {
+                completion(.failed("Backup file exceeds the 16 MB limit."))
+                return
+            }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard data.count <= Self.maxImportFileBytes else {
+                completion(.failed("Backup file exceeds the 16 MB limit."))
+                return
+            }
+            mergeEncryptedBackupData(data, password: nil, completion: completion)
+        } catch {
+            completion(.failed("Could not read backup file: \(error.localizedDescription)"))
+        }
+    }
+
+    func mergeEncryptedBackupData(
+        _ data: Data,
+        password: String?,
+        completion: @escaping (BackupRestoreResult) -> Void
+    ) {
+        guard let handle else {
+            completion(.failed("Vault is locked."))
+            return
+        }
+        Task {
+            do {
+                let changed: UInt32 = try await Task.detached(priority: .userInitiated) {
+                    if let password {
+                        return try handle.mergeEncryptedVaultWithPassword(
+                            remoteBytes: data,
+                            backupPassword: password
+                        )
+                    }
+                    return try handle.mergeEncryptedVault(remoteBytes: data)
+                }.value
+                self.reloadEntries(selectID: nil)
+                if changed == 0 {
+                    self.showToast("Backup is already up to date")
+                } else {
+                    self.showToast("Restored \(changed) change\(changed == 1 ? "" : "s") from backup")
+                    self.scheduleSyncAfterMutation()
+                }
+                completion(.merged(changed))
+            } catch PassError.InvalidPassword {
+                if password == nil {
+                    completion(.needsPassword(data))
+                } else {
+                    completion(.failed("Wrong backup master password."))
+                }
+            } catch PassError.VaultMismatch {
+                completion(.failed("This backup belongs to a different vault and cannot be merged here."))
+            } catch PassError.Locked {
+                self.lock(bumpGlobalEpoch: false)
+                completion(.failed("Vault was locked."))
+            } catch PassError.Serialization(let msg) {
+                completion(.failed("Backup file is invalid or unsupported: \(msg)"))
+            } catch PassError.Storage(let msg) {
+                completion(.failed(Self.formatStorageError(msg)))
+            } catch {
+                completion(.failed(error.localizedDescription))
+            }
+        }
+    }
+
+    private static func formatStorageError(_ message: String) -> String {
+        let lower = message.lowercased()
+        if lower.contains("permissions") || lower.contains("0600") {
+            return "Vault file has insecure permissions (expected 0600). Run: chmod 600 \"\(VaultConfig.vaultPath)\""
+        }
+        if lower.contains("not owned by current user") {
+            return "Vault file is not owned by the current macOS user."
+        }
+        return "Storage error: \(message)"
     }
 
     func exportJsonBackup(currentPassword: String, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -598,6 +1099,7 @@ final class VaultStore {
         }
         let panel = NSSavePanel()
         panel.title = "Export Plaintext JSON Backup"
+        panel.message = "Warning: JSON exports are unencrypted. File mode is set to 0600 — remove after moving to secure storage."
         panel.nameFieldStringValue = "pass-export-\(Self.dateStamp()).json"
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
@@ -618,22 +1120,35 @@ final class VaultStore {
         }
     }
 
-    func toggleTouchID() {
-        if biometryEnabled {
-            KeychainService.shared.deleteBiometricKey()
-            biometryEnabled = false
-            biometryHardwareBacked = false
-            showToast("Touch ID disabled")
-        } else {
-            guard let handle else { return }
+    func disableTouchID() {
+        KeychainService.shared.deleteBiometricKey()
+        biometryEnabled = false
+        biometryHardwareBacked = false
+        showToast("Touch ID disabled")
+    }
+
+    func enableTouchID(currentPassword: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let handle else {
+            completion(.failure(PassError.Locked(message: "Vault is locked")))
+            return
+        }
+        Task {
             do {
-                let keyData = try handle.exportDerivedKey()
+                var keyData = try await Task.detached(priority: .userInitiated) {
+                    try handle.exportKeyForKeychain(currentPassword: currentPassword)
+                }.value
+                defer { KeychainService.zeroize(&keyData) }
+
                 try KeychainService.shared.saveBiometricKey(keyData)
-                biometryEnabled = true
-                biometryHardwareBacked = KeychainService.shared.isHardwareBacked
-                showToast(biometryHardwareBacked ? "Touch ID enabled (Hardware)" : "Touch ID enabled")
+                self.biometryEnabled = true
+                self.biometryHardwareBacked = KeychainService.shared.isHardwareBacked
+                self.showToast("Touch ID enabled (Hardware ACL)")
+                completion(.success(()))
+            } catch PassError.Locked {
+                self.lock(bumpGlobalEpoch: false)
+                completion(.failure(PassError.Locked(message: "Vault is locked")))
             } catch {
-                showToast(error.localizedDescription)
+                completion(.failure(error))
             }
         }
     }
@@ -646,16 +1161,23 @@ final class VaultStore {
         idleTask = nil
         toastTask?.cancel()
         toastTask = nil
+        syncDebounceTask?.cancel()
+        syncDebounceTask = nil
+        syncTask?.cancel()
+        syncTask = nil
+        isSyncing = false
+        syncLocalDirty = false
+        syncPendingResync = false
+        syncNeedsNewPassword = nil
 
         if bumpGlobalEpoch {
-            handle?.lockAllSessions()
+            try? handle?.lockAllSessions()
         } else {
             handle?.lock()
         }
         handle = nil
-        entries = []
-        passkeys = []
-        savedFolders = []
+        selectedEntryDetail = nil
+        setSnapshot(entries: [], passkeys: [], savedFolders: [])
         selectedEntryID = nil
         selectedFolder = nil
         searchQuery = ""
@@ -678,6 +1200,7 @@ final class VaultStore {
             reloadEntries(selectID: entry.id)
             isCreating = false
             showToast("Entry saved")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -695,6 +1218,7 @@ final class VaultStore {
             expandFolder(created)
             reloadEntries(selectID: selectedEntryID)
             showToast("Folder \"\(created)\" created")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -715,6 +1239,7 @@ final class VaultStore {
             expandFolder(moved)
             reloadEntries(selectID: selectedEntryID)
             showToast(targetParent.isEmpty ? "Moved to root" : "Moved to \(targetParent)")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -723,13 +1248,24 @@ final class VaultStore {
     }
 
     func moveEntry(id: String, toFolder folder: String) {
-        guard let entry = entries.first(where: { $0.id == id }) else { return }
-        let currentNorm = Self.normalizeFolderPath(entry.folder)
+        guard let handle else { return }
         let targetNorm = Self.normalizeFolderPath(folder)
-        guard currentNorm.caseInsensitiveCompare(targetNorm) != .orderedSame else { return }
-        moveEntry(entry, toFolder: targetNorm)
-        if !targetNorm.isEmpty {
-            expandFolder(targetNorm)
+        if let entry = entries.first(where: { $0.id == id }) {
+            let currentNorm = Self.normalizeFolderPath(entry.folder)
+            guard currentNorm.caseInsensitiveCompare(targetNorm) != .orderedSame else { return }
+        }
+        do {
+            let updated = try handle.moveEntryToFolder(id: id, folder: targetNorm)
+            if !targetNorm.isEmpty {
+                expandFolder(targetNorm)
+            }
+            reloadEntries(selectID: updated.id)
+            showToast(targetNorm.isEmpty ? "Removed from folder" : "Moved to \(targetNorm)")
+            scheduleSyncAfterMutation()
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+        } catch {
+            showToast(error.localizedDescription)
         }
     }
 
@@ -761,6 +1297,7 @@ final class VaultStore {
             }
             reloadEntries(selectID: selectedEntryID)
             showToast("Folder renamed")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -777,31 +1314,7 @@ final class VaultStore {
             }
             reloadEntries(selectID: selectedEntryID)
             showToast("Folder deleted (entries kept)")
-        } catch PassError.Locked {
-            lock(bumpGlobalEpoch: false)
-        } catch {
-            showToast(error.localizedDescription)
-        }
-    }
-
-    func moveEntry(_ entry: VaultEntry, toFolder folder: String) {
-        guard let handle else { return }
-        let draft = EntryDraft(
-            title: entry.title,
-            subtitle: entry.subtitle,
-            category: entry.category,
-            folder: folder,
-            username: entry.username,
-            password: entry.password,
-            website: entry.website,
-            extraWebsites: entry.extraWebsites,
-            totpSecret: entry.totpSecret,
-            notes: entry.notes
-        )
-        do {
-            let updated = try handle.updateEntry(id: entry.id, draft: draft)
-            reloadEntries(selectID: updated.id)
-            showToast(folder.isEmpty ? "Removed from folder" : "Moved to \(folder)")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -816,6 +1329,7 @@ final class VaultStore {
             reloadEntries(selectID: entry.id)
             isEditing = false
             showToast("Entry updated")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -830,6 +1344,7 @@ final class VaultStore {
             reloadEntries(selectID: nil)
             isEditing = false
             showToast("Entry deleted")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -843,6 +1358,7 @@ final class VaultStore {
             try handle.deletePasskey(id: id)
             passkeys = (try? handle.listPasskeys()) ?? []
             showToast("Passkey deleted")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -850,41 +1366,89 @@ final class VaultStore {
         }
     }
 
-    func copyUsername(_ entry: VaultEntry) {
-        SecureClipboard.shared.copy(entry.username, sensitive: false)
+    func copyUsername(_ username: String) {
+        guard !username.isEmpty else { return }
+        SecureClipboard.shared.copy(username, sensitive: false)
         showToast("Username copied")
     }
 
-    func copyPassword(_ entry: VaultEntry) {
-        let s = AppSettings.shared
-        let clearSec = s.secureCopyEnabled ? TimeInterval(s.clipboardClearSeconds) : 0
-        SecureClipboard.shared.copy(entry.password, sensitive: s.secureCopyEnabled, clearAfter: clearSec)
-        if s.secureCopyEnabled && s.clipboardClearSeconds > 0 {
-            showToast("Password copied (clears in \(s.clipboardClearSeconds)s)")
-        } else {
-            showToast("Password copied")
+    func copyPassword(entryID: String) {
+        guard let handle else { return }
+        do {
+            let secret = try handle.getEntrySecret(id: entryID)
+            let s = AppSettings.shared
+            let clearSec = s.secureCopyEnabled ? TimeInterval(s.clipboardClearSeconds) : 0
+            SecureClipboard.shared.copy(secret.password, sensitive: s.secureCopyEnabled, clearAfter: clearSec)
+            if s.secureCopyEnabled && s.clipboardClearSeconds > 0 {
+                showToast("Password copied (clears in \(s.clipboardClearSeconds)s)")
+            } else {
+                showToast("Password copied")
+            }
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+        } catch {
+            showToast("Failed to copy password")
         }
     }
 
-    func copyTotp(_ entry: VaultEntry) {
-        guard !entry.totpSecret.isEmpty else { return }
+    func copyTotp(entryID: String) {
+        guard let handle else { return }
         do {
-            let totp = try generateTotp(secretOrUri: entry.totpSecret)
+            let totp = try handle.getEntryTotp(id: entryID)
             let s = AppSettings.shared
             let clearSec = s.secureCopyEnabled ? TimeInterval(s.clipboardClearSeconds) : 0
             SecureClipboard.shared.copy(totp.code, sensitive: s.secureCopyEnabled, clearAfter: clearSec)
             showToast("2FA code copied")
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
         } catch {
             showToast("Invalid 2FA secret")
         }
     }
 
-    func copyAllCredentials(_ entry: VaultEntry) {
-        let snippet = """
-        \(entry.title) (\(entry.website))
-        Username: \(entry.username)
-        Password: \(entry.password)
-        """
+    func liveTotp(for entryID: String) -> Result<TotpCode, Error> {
+        guard let handle else {
+            return .failure(PassError.Locked(message: "Vault is locked"))
+        }
+        do {
+            return .success(try handle.getEntryTotp(id: entryID))
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+            return .failure(PassError.Locked(message: "Vault is locked"))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func credentialsShareText(entryID: String) -> String? {
+        guard let handle else { return nil }
+        do {
+            let summary = try handle.getEntrySummary(id: entryID)
+            let secret = try handle.getEntrySecret(id: entryID)
+            var lines: [String] = []
+            if summary.website.isEmpty {
+                lines.append(summary.title)
+            } else {
+                lines.append("\(summary.title) (\(summary.website))")
+            }
+            if !secret.username.isEmpty {
+                lines.append("Username: \(secret.username)")
+            }
+            if !secret.password.isEmpty {
+                lines.append("Password: \(secret.password)")
+            }
+            return lines.joined(separator: "\n")
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+            return nil
+        } catch {
+            showToast("Failed to prepare credentials")
+            return nil
+        }
+    }
+
+    func copyAllCredentials(entryID: String) {
+        guard let snippet = credentialsShareText(entryID: entryID) else { return }
         let s = AppSettings.shared
         let clearSec = s.secureCopyEnabled ? TimeInterval(s.clipboardClearSeconds) : 0
         SecureClipboard.shared.copy(snippet, sensitive: s.secureCopyEnabled, clearAfter: clearSec)
@@ -895,21 +1459,23 @@ final class VaultStore {
         }
     }
 
-    func findMatchingEntry(username: String, password: String, excludingID: String? = nil) -> VaultEntry? {
-        guard !password.isEmpty else { return nil }
-        let userTrim = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        return entries.first { entry in
-            if let excludingID, entry.id == excludingID { return false }
-            guard entry.password == password else { return false }
-            if !userTrim.isEmpty {
-                return entry.username.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .caseInsensitiveCompare(userTrim) == .orderedSame
-            }
-            return password.count >= 6
+    func findMatchingEntry(username: String, password: String, excludingID: String? = nil) -> EntrySummary? {
+        guard let handle, !password.isEmpty else { return nil }
+        do {
+            return try handle.findEntryByCredentials(
+                username: username,
+                password: password,
+                excludingId: excludingID
+            )
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+            return nil
+        } catch {
+            return nil
         }
     }
 
-    func addWebsites(_ urls: [String], to entry: VaultEntry) {
+    func addWebsites(_ urls: [String], to entry: EntrySummary) {
         guard let handle else { return }
         let cleaned = urls
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -921,6 +1487,7 @@ final class VaultStore {
             isCreating = false
             isEditing = false
             showToast("Website added to \(updated.title)")
+            scheduleSyncAfterMutation()
         } catch PassError.Locked {
             lock(bumpGlobalEpoch: false)
         } catch {
@@ -928,7 +1495,7 @@ final class VaultStore {
         }
     }
 
-    func openWebsite(_ entry: VaultEntry) {
+    func openWebsite(_ entry: EntrySummary) {
         openWebsiteURL(entry.website)
     }
 
@@ -960,10 +1527,11 @@ final class VaultStore {
 
     private func reloadEntries(selectID: String?) {
         guard let handle else { return }
-        if let list = try? handle.listEntries() {
-            entries = list
-            passkeys = (try? handle.listPasskeys()) ?? []
-            savedFolders = (try? handle.listFolders()) ?? []
+        do {
+            let list = try handle.listEntrySummaries(query: "")
+            let pks = try handle.listPasskeys()
+            let flds = try handle.listFolders()
+            setSnapshot(entries: list, passkeys: pks, savedFolders: flds)
 
             if let currentFolder = selectedFolder,
                !folders.contains(where: { $0.caseInsensitiveCompare(currentFolder) == .orderedSame }) {
@@ -981,8 +1549,51 @@ final class VaultStore {
                 }
                 selectedEntryID = visible.first?.id
             }
+            refreshSelectedEntryDetail()
             // TODO(apple-dev-paid): Re-enable AutoFillSync.sync(entries: list) once PassAutoFill.appex is signed and embedded.
+        } catch PassError.Locked {
+            lock(bumpGlobalEpoch: false)
+        } catch {
+            selectedEntryDetail = nil
         }
+    }
+
+    /// Reads an import file strictly bounded before materializing a Swift String.
+    private static func readBoundedUTF8File(at url: URL, maxBytes: Int) throws -> String {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isSymbolicLink != true, values.isRegularFile == true else {
+            throw NSError(
+                domain: "dev.mxwq.pass.import",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Import path must be a regular file (symlinks rejected)."]
+            )
+        }
+        if let fileSize = values.fileSize, fileSize > maxBytes {
+            throw NSError(
+                domain: "dev.mxwq.pass.import",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Import file exceeds maximum allowed size (16 MiB)."]
+            )
+        }
+        let fh = try FileHandle(forReadingFrom: url)
+        defer { try? fh.close() }
+        var data = try fh.read(upToCount: maxBytes + 1) ?? Data()
+        defer { KeychainService.zeroize(&data) }
+        guard data.count <= maxBytes else {
+            throw NSError(
+                domain: "dev.mxwq.pass.import",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Import file exceeds maximum allowed size (16 MiB)."]
+            )
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw NSError(
+                domain: "dev.mxwq.pass.import",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Import file is not valid UTF-8 text."]
+            )
+        }
+        return text
     }
 
     private static func dateStamp() -> String {

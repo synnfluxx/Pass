@@ -16,6 +16,8 @@ struct EntryEditorView: View {
     @State private var notes: String
     @State private var revealPassword = false
     @State private var strength: PasswordStrength
+    @State private var matchingExistingEntry: EntrySummary? = nil
+    @State private var matchLookupTask: Task<Void, Never>? = nil
 
     init(existing: VaultEntry?, store: VaultStore) {
         self.existing = existing
@@ -44,9 +46,6 @@ struct EntryEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear
-                .frame(height: 28)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                 HStack {
@@ -276,9 +275,9 @@ struct EntryEditorView: View {
                             .buttonStyle(.plain)
                         } else {
                             Button {
-                                store.selectedEntryID = match.id
                                 store.isCreating = false
                                 store.isEditing = false
+                                store.selectedEntryID = match.id
                             } label: {
                                 Text("Open")
                                     .font(.system(size: 12, weight: .medium))
@@ -396,7 +395,9 @@ struct EntryEditorView: View {
             .padding(.horizontal, 52)
             .padding(.top, 20)
             .padding(.bottom, 32)
+            .background(ScrollViewIndicatorHider(hidden: settings.hideScrollBars))
             }
+            .scrollIndicators(settings.hideScrollBars ? .hidden : .automatic)
 
             // Bottom pinned actions
             HStack(spacing: 12) {
@@ -439,11 +440,24 @@ struct EntryEditorView: View {
         .background(Theme.bgDetail)
         .onChange(of: password) { _, newPass in
             strength = evaluatePasswordStrength(password: newPass)
+            scheduleDuplicateLookup()
+        }
+        .onChange(of: username) { _, _ in
+            scheduleDuplicateLookup()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             if settings.hidePasswordInBackground {
                 revealPassword = false
             }
+        }
+        .onDisappear {
+            matchLookupTask?.cancel()
+            matchLookupTask = nil
+            matchingExistingEntry = nil
+            password = ""
+            totpSecret = ""
+            notes = ""
+            revealPassword = false
         }
     }
 
@@ -474,8 +488,25 @@ struct EntryEditorView: View {
         }
     }
 
-    private var matchingExistingEntry: VaultEntry? {
-        store.findMatchingEntry(username: username, password: password, excludingID: existing?.id)
+    private func scheduleDuplicateLookup() {
+        matchLookupTask?.cancel()
+        guard existing == nil, !password.isEmpty else {
+            matchingExistingEntry = nil
+            return
+        }
+        let userSnapshot = username
+        let passSnapshot = password
+        matchLookupTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let found = store.findMatchingEntry(
+                username: userSnapshot,
+                password: passSnapshot,
+                excludingID: nil
+            )
+            guard !Task.isCancelled else { return }
+            matchingExistingEntry = found
+        }
     }
 
     private func save() {
@@ -485,9 +516,10 @@ struct EntryEditorView: View {
         let primarySite = cleanedSites.first ?? ""
         let extraSites = Array(cleanedSites.dropFirst())
 
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = EntryDraft(
             title: title,
-            subtitle: subtitle,
+            subtitle: trimmedUser.isEmpty ? subtitle : "",
             category: category,
             folder: folder,
             username: username,

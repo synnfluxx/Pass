@@ -10,8 +10,7 @@ enum AutoFillSync {
 
     private static let syncQueue = DispatchQueue(label: "dev.mxwq.pass.autofill-sync")
 
-    static func sync(entries: [VaultEntry]) {
-        // Strip passwords/TOTP secrets synchronously before crossing async boundary.
+    static func sync(entries: [EntrySummary]) {
         let metadata: [CredentialMetadata] = entries.compactMap { entry in
             let domain = normalizedDomain(from: entry.website)
             guard !domain.isEmpty, !entry.username.isEmpty else { return nil }

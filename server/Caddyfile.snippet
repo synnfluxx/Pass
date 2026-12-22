@@ -1,0 +1,13 @@
+# Add inside the `twoogether.duckdns.org { ... }` site block of your existing Caddyfile,
+# BEFORE any catch-all reverse_proxy. Then reload Caddy without restarting other containers:
+#   docker exec twogether-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+
+handle_path /pass-sync/* {
+    request_body {
+        max_size 17MB
+    }
+    reverse_proxy pass-sync:8088 {
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
+}

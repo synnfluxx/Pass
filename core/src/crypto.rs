@@ -34,7 +34,8 @@ pub const MIN_T_COST: u32 = 2;
 pub const MAX_T_COST: u32 = 16;
 pub const MIN_P_COST: u32 = 1;
 pub const MAX_P_COST: u32 = 8;
-pub const MAX_WORK_KIB: u64 = 512 * 1024; // m_cost_kib * t_cost <= 512 MiB-passes
+pub const MAX_WORK_KIB: u64 = 512 * 1024; // m_cost_kib * t_cost * p_cost <= 512 MiB-passes
+pub const MAX_MASTER_PASSWORD_BYTES: usize = 1024;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -69,9 +70,35 @@ impl KdfParams {
     }
 }
 
-pub fn derive_key(password: &str, params: &KdfParams) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
-    let argon_params = Params::new(params.m_cost_kib, params.t_cost, params.p_cost, Some(KEY_LEN))
-        .map_err(|_| CryptoError::KeyDerivation)?;
+pub fn validate_kdf_params(m_cost_kib: u32, t_cost: u32, p_cost: u32) -> Result<(), CryptoError> {
+    let work = (m_cost_kib as u64)
+        .saturating_mul(t_cost as u64)
+        .saturating_mul(p_cost as u64);
+    if !(MIN_M_COST_KIB..=MAX_M_COST_KIB).contains(&m_cost_kib)
+        || !(MIN_T_COST..=MAX_T_COST).contains(&t_cost)
+        || !(MIN_P_COST..=MAX_P_COST).contains(&p_cost)
+        || work > MAX_WORK_KIB
+    {
+        return Err(CryptoError::InvalidFormat);
+    }
+    Ok(())
+}
+
+pub fn derive_key(
+    password: &str,
+    params: &KdfParams,
+) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
+    if password.len() > MAX_MASTER_PASSWORD_BYTES {
+        return Err(CryptoError::KeyDerivation);
+    }
+    validate_kdf_params(params.m_cost_kib, params.t_cost, params.p_cost)?;
+    let argon_params = Params::new(
+        params.m_cost_kib,
+        params.t_cost,
+        params.p_cost,
+        Some(KEY_LEN),
+    )
+    .map_err(|_| CryptoError::KeyDerivation)?;
     let block_count = argon_params.block_count();
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params);
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
@@ -121,13 +148,7 @@ pub fn parse_header(data: &[u8]) -> Result<(KdfParams, [u8; NONCE_LEN]), CryptoE
     let t_cost = u32::from_le_bytes(data[9..13].try_into().unwrap());
     let p_cost = u32::from_le_bytes(data[13..17].try_into().unwrap());
 
-    if !(MIN_M_COST_KIB..=MAX_M_COST_KIB).contains(&m_cost_kib)
-        || !(MIN_T_COST..=MAX_T_COST).contains(&t_cost)
-        || !(MIN_P_COST..=MAX_P_COST).contains(&p_cost)
-        || (m_cost_kib as u64).saturating_mul(t_cost as u64) > MAX_WORK_KIB
-    {
-        return Err(CryptoError::InvalidFormat);
-    }
+    validate_kdf_params(m_cost_kib, t_cost, p_cost)?;
 
     let mut salt = [0u8; SALT_LEN];
     salt.copy_from_slice(&data[17..33]);

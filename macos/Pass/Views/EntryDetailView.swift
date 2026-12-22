@@ -7,8 +7,6 @@ struct EntryDetailView: View {
     private let settings = AppSettings.shared
 
     @State private var revealPassword = false
-    @State private var confirmDelete = false
-    @State private var hoverDelete = false
     @State private var copiedUsername = false
     @State private var copiedPassword = false
     @State private var copyFeedbackTasks: [String: Task<Void, Never>] = [:]
@@ -17,10 +15,6 @@ struct EntryDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Keep top window edge clear when scrolling
-            Color.clear
-                .frame(height: 28)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                 // Header
@@ -76,32 +70,83 @@ struct EntryDetailView: View {
                         Spacer(minLength: 8)
                     }
 
-                    fieldRow(label: "PASSWORD") {
-                        CopyableValuePill(
-                            isEnabled: !entry.password.isEmpty,
-                            copied: copiedPassword,
-                            help: entry.password.isEmpty ? "" : "Click to copy password",
-                            action: triggerCopyPassword
-                        ) {
-                            if revealPassword {
-                                Text(highlightedPassword)
-                                    .font(.system(size: 15, design: .monospaced))
-                                    .lineLimit(1)
-                            } else {
-                                // Fixed bullet length avoids leaking password length when masked.
-                                Text("••••••••••••••")
-                                    .font(.system(size: 15, design: .monospaced))
-                                    .tracking(2)
-                                    .foregroundStyle(Theme.textPrimary)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("PASSWORD")
+                            .font(.system(size: 11, weight: .medium))
+                            .tracking(1.3)
+                            .foregroundStyle(Theme.textMuted)
+
+                        HStack(alignment: .center, spacing: 12) {
+                            CopyableValuePill(
+                                isEnabled: !entry.password.isEmpty,
+                                copied: copiedPassword,
+                                help: entry.password.isEmpty ? "" : "Click to copy password",
+                                action: triggerCopyPassword,
+                                onHoverChanged: { hovering in
+                                    guard !entry.password.isEmpty else {
+                                        revealPassword = false
+                                        return
+                                    }
+                                    withAnimation(.easeOut(duration: 0.15)) {
+                                        revealPassword = hovering
+                                    }
+                                }
+                            ) {
+                                if entry.password.isEmpty {
+                                    Text("—")
+                                        .font(.system(size: 15, design: .monospaced))
+                                        .foregroundStyle(Theme.textPrimary)
+                                } else {
+                                    ZStack(alignment: .leading) {
+                                        // Keeps pill at least mask-wide so short passwords don't shrink out from under the cursor on hover.
+                                        Text("••••••••••••••")
+                                            .font(.system(size: 15, design: .monospaced))
+                                            .tracking(2)
+                                            .foregroundStyle(Theme.textPrimary)
+                                            .opacity(revealPassword ? 0 : 1)
+                                            .accessibilityHidden(revealPassword)
+
+                                        if revealPassword {
+                                            Text(highlightedPassword)
+                                                .font(.system(size: 15, design: .monospaced))
+                                                .lineLimit(1)
+                                                .transition(.opacity)
+                                        }
+                                    }
+                                }
                             }
+                            Spacer(minLength: 8)
                         }
-                        Spacer(minLength: 8)
-                        iconButton(
-                            systemName: revealPassword ? "eye.slash" : "eye",
-                            help: revealPassword ? "Hide password" : "Reveal password"
-                        ) {
-                            revealPassword.toggle()
+
+                        // Security bar
+                        HStack(spacing: 12) {
+                            GeometryReader { geo in
+                                let trackHeight: CGFloat = 5
+                                let fillWidth = min(
+                                    geo.size.width,
+                                    max(trackHeight, geo.size.width * (CGFloat(strength.score) / 100.0))
+                                )
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Theme.progressTrack)
+                                        .frame(height: trackHeight)
+                                    if strength.score > 0 {
+                                        Capsule()
+                                            .fill(Theme.securityColor(for: strength.score))
+                                            .frame(width: fillWidth, height: trackHeight)
+                                            .animation(.easeInOut(duration: 0.2), value: strength.score)
+                                    }
+                                }
+                                .frame(maxHeight: .infinity, alignment: .center)
+                            }
+                            .frame(height: 16)
+
+                            Text("\(strength.score)% \(strength.label)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Theme.securityColor(for: strength.score))
+                                .fixedSize()
                         }
+                        .padding(.top, 2)
                     }
 
                     let allWebsites = ([entry.website] + entry.extraWebsites)
@@ -153,8 +198,8 @@ struct EntryDetailView: View {
                     }
 
                     if !entry.totpSecret.isEmpty {
-                        TotpRowView(secret: entry.totpSecret) {
-                            store.copyTotp(entry)
+                        TotpRowView(entryID: entry.id, store: store) {
+                            store.copyTotp(entryID: entry.id)
                         }
                     }
 
@@ -167,99 +212,25 @@ struct EntryDetailView: View {
                             Spacer()
                         }
                     }
-
-                    // Security bar
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("SECURITY")
-                            .font(.system(size: 11, weight: .medium))
-                            .tracking(1.3)
-                            .foregroundStyle(Theme.textMuted)
-
-                        HStack(spacing: 16) {
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Rectangle()
-                                        .fill(Theme.progressTrack)
-                                        .frame(height: 2)
-                                    Rectangle()
-                                        .fill(Theme.securityColor(for: strength.score))
-                                        .frame(
-                                            width: geo.size.width * (CGFloat(strength.score) / 100.0),
-                                            height: 2
-                                        )
-                                        .animation(.easeInOut(duration: 0.2), value: strength.score)
-                                }
-                                .frame(maxHeight: .infinity, alignment: .center)
-                            }
-                            .frame(height: 16)
-
-                            Text("\(strength.score)% \(strength.label)")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Theme.securityColor(for: strength.score))
-                                .fixedSize()
-                        }
-                    }
-                    .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 52)
             .padding(.top, 28)
             .padding(.bottom, 32)
+            .background(ScrollViewIndicatorHider(hidden: settings.hideScrollBars))
             }
-
-            // Bottom pinned actions
-            HStack(spacing: 14) {
-                Button {
-                    store.isEditing = true
-                } label: {
-                    Text("Edit Entry")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.textOnLight)
-                        .padding(.horizontal, 18)
-                        .frame(height: 36)
-                        .background(Theme.bgButtonPrimary)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.copyAllCredentials(entry)
-                } label: {
-                    Text("Copy Credentials")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.textPrimary)
-                        .padding(.horizontal, 18)
-                        .frame(height: 36)
-                        .background(Color.clear)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Theme.borderInput, lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Button {
-                    confirmDelete = true
-                } label: {
-                    Text("Delete")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(hoverDelete ? Theme.danger : Theme.textMuted)
-                        .padding(.horizontal, 8)
-                        .frame(height: 36)
-                }
-                .buttonStyle(.plain)
-                .onHover { hoverDelete = $0 }
-            }
-            .padding(.horizontal, 52)
-            .padding(.top, 16)
-            .padding(.bottom, 20)
+            .scrollIndicators(settings.hideScrollBars ? .hidden : .automatic)
         }
         .background(Theme.bgDetail)
         .onAppear {
             refreshDerived()
+        }
+        .onDisappear {
+            revealPassword = false
+            highlightedPassword = AttributedString()
+            strength = PasswordStrength(score: 0, label: "Empty")
+            copyFeedbackTasks.values.forEach { $0.cancel() }
+            copyFeedbackTasks.removeAll()
         }
         .onChange(of: entry.id) { _, _ in
             revealPassword = false
@@ -283,25 +254,17 @@ struct EntryDetailView: View {
                 revealPassword = false
             }
         }
-        .alert("Delete \"\(entry.title)\"?", isPresented: $confirmDelete) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                store.deleteEntry(id: entry.id)
-            }
-        } message: {
-            Text("This entry will be removed from your vault.")
-        }
     }
 
     private func triggerCopyUsername() {
         guard !entry.username.isEmpty else { return }
-        store.copyUsername(entry)
+        store.copyUsername(entry.username)
         flashCopied(field: "username")
     }
 
     private func triggerCopyPassword() {
         guard !entry.password.isEmpty else { return }
-        store.copyPassword(entry)
+        store.copyPassword(entryID: entry.id)
         flashCopied(field: "password")
     }
 
@@ -378,6 +341,7 @@ private struct CopyableValuePill<Content: View>: View {
     let copied: Bool
     let help: String
     let action: () -> Void
+    var onHoverChanged: ((Bool) -> Void)? = nil
     @ViewBuilder let content: () -> Content
 
     @State private var isHovered = false
@@ -419,14 +383,18 @@ private struct CopyableValuePill<Content: View>: View {
         .buttonStyle(.plain)
         .padding(.horizontal, -8)
         .help(help)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            onHoverChanged?(hovering)
+        }
     }
 }
 
 /// Caches the computed TOTP code across its entire time step (e.g. 30s) so FFI is called once per period
 /// instead of every second, and text selection is preserved across countdown ticks.
 private struct TotpRowView: View {
-    let secret: String
+    let entryID: String
+    let store: VaultStore
     let onCopy: () -> Void
 
     @State private var code: String?
@@ -506,9 +474,14 @@ private struct TotpRowView: View {
             }
         }
         .onAppear { recompute() }
-        .onChange(of: secret) { _, _ in
+        .onDisappear {
+            code = nil
+            copiedTask?.cancel()
+        }
+        .onChange(of: entryID) { _, _ in
             copied = false
             copiedTask?.cancel()
+            code = nil
             recompute()
         }
     }
@@ -529,22 +502,22 @@ private struct TotpRowView: View {
     }
 
     private func recompute() {
-        do {
-            let result = try generateTotp(secretOrUri: secret)
+        switch store.liveTotp(for: entryID) {
+        case .success(let result):
             let nowSec = Int64(Date().timeIntervalSince1970)
             code = result.code
             period = result.period
             stepEndEpoch = nowSec + Int64(result.remainingSeconds)
             isValid = true
             errorDetail = nil
-        } catch let PassError.InvalidTotp(message) {
+        case .failure(let err):
             code = nil
             isValid = false
-            errorDetail = message
-        } catch {
-            code = nil
-            isValid = false
-            errorDetail = "Invalid TOTP secret"
+            if case PassError.InvalidTotp(let message) = err {
+                errorDetail = message
+            } else {
+                errorDetail = "Invalid TOTP secret"
+            }
         }
     }
 

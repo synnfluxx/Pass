@@ -65,28 +65,67 @@ jobs:
           p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
           ' "$VERSION"
 
+      - name: Setup Go (for live e2e_sync test)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
 
-      - name: Run Rust unit & E2E tests
-        run: cargo test --manifest-path core/Cargo.toml
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
 
-      - name: Validate extension JS & JSON
+      - name: Lint Rust with Clippy (-D warnings)
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust unit & E2E tests
+        run: cargo test --locked --manifest-path core/Cargo.toml
+
+      - name: Security, entitlements & extension checks
         run: |
+          BAD_FILES="$(git ls-files '*.passvault' '*.passvault.bak' '*.p12' '*.pem' '*.cer' '*.mobileprovision' 'pass-export-*.json' 'output.xml')"
+          if [ -n "$BAD_FILES" ]; then
+            echo "Forbidden secret/vault artifacts tracked in git:" >&2
+            echo "$BAD_FILES" >&2
+            exit 1
+          fi
+          for ent in \
+            macos/Pass/Pass.entitlements \
+            macos/PassAutoFill/PassAutoFill.entitlements \
+            macos/PassSafariExtension/PassSafariExtension.entitlements; do
+            plutil -lint "$ent"
+          done
           for f in extension/*.js; do
             node --check "$f"
           done
-          python3 -m json.tool extension/manifest.json >/dev/null
+          python3 -c '
+          import json, pathlib, plistlib
+          m = json.loads(pathlib.Path("extension/manifest.json").read_text(encoding="utf-8"))
+          assert "clipboardWrite" not in m.get("permissions", []), "clipboardWrite must not be requested"
+          p = plistlib.loads(pathlib.Path("macos/PassSafariExtension/PassSafariExtension.entitlements").read_bytes())
+          paths = p.get("com.apple.security.temporary-exception.files.home-relative-path.read-write", [])
+          assert paths == ["/Library/Application Support/Pass/"], f"Unexpected Safari path scope: {paths}"
+          '
+          for size in 16 32 48 128; do
+            test -s "extension/icons/icon-${size}.png"
+          done
 
       - name: Build Rust core, UniFFI Swift bindings & pass-nmh
         run: |
           ./scripts/build_rust.sh
-          cargo build --release --manifest-path core/Cargo.toml --bin pass-nmh
+          cargo build --locked --release --manifest-path core/Cargo.toml --bin pass-nmh
+          chmod 0755 core/target/release/pass-nmh
+          PERM="$(stat -f '%Lp' core/target/release/pass-nmh)"
+          test "$PERM" = "755" || { echo "Unexpected pass-nmh permissions: $PERM" >&2; exit 1; }
 
       - name: Import signing certificate (if configured in Secrets)
         id: signing
@@ -147,12 +186,24 @@ jobs:
 
             APP="macos/build/Build/Products/Release/Pass.app"
             APPEX="$APP/Contents/PlugIns/PassSafariExtension.appex"
+            # Ad-hoc builds have no provisioning profile; strip keychain-access-groups so macOS AMFI allows launch.
+            ADHOC_APP_ENT="$RUNNER_TEMP/Pass.adhoc.entitlements"
+            ADHOC_EXT_ENT="$RUNNER_TEMP/PassSafariExtension.adhoc.entitlements"
+            cp macos/Pass/Pass.entitlements "$ADHOC_APP_ENT"
+            cp macos/PassSafariExtension/PassSafariExtension.entitlements "$ADHOC_EXT_ENT"
+            /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$ADHOC_APP_ENT" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" "$ADHOC_EXT_ENT" 2>/dev/null || true
             # Ad-hoc sign nested appex first, then host app (required on Apple Silicon)
-            codesign --force --sign - --entitlements macos/PassSafariExtension/PassSafariExtension.entitlements --timestamp=none "$APPEX"
-            codesign --force --sign - --entitlements macos/Pass/Pass.entitlements --timestamp=none "$APP"
+            codesign --force --sign - --entitlements "$ADHOC_EXT_ENT" --timestamp=none "$APPEX"
+            codesign --force --sign - --entitlements "$ADHOC_APP_ENT" --timestamp=none "$APP"
           fi
 
           codesign --verify --deep --strict --verbose=2 macos/build/Build/Products/Release/Pass.app
+          codesign -d --entitlements - macos/build/Build/Products/Release/Pass.app
+          codesign -d --entitlements - macos/build/Build/Products/Release/Pass.app/Contents/PlugIns/PassSafariExtension.appex
+          for size in 16 32 48 128; do
+            test -s "macos/build/Build/Products/Release/Pass.app/Contents/PlugIns/PassSafariExtension.appex/Contents/Resources/icons/icon-${size}.png"
+          done
 
       - name: Package DMG & release artifacts
         run: |

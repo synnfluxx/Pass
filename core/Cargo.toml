@@ -2,6 +2,7 @@
 name = "pass_core"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.77"
 
 [lib]
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -35,6 +36,9 @@ uniffi = "0.29"
 uuid = { version = "1", features = ["v4", "serde"] }
 zeroize = { version = "1.8", features = ["derive"] }
 zxcvbn = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
