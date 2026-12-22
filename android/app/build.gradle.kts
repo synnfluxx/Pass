@@ -20,8 +20,8 @@ android {
         applicationId = "dev.mxwq.pass"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 2
+        versionName = "0.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -72,6 +72,8 @@ val buildRustCore = tasks.register("buildRustCore") {
 
     inputs.file(rustCoreDir.file("Cargo.toml"))
     inputs.file(rustCoreDir.file("Cargo.lock"))
+    val bindingsConfig = rootProject.layout.projectDirectory.file("uniffi.toml").asFile
+    inputs.file(bindingsConfig)
     inputs.dir(rustCoreDir.dir("src"))
     outputs.dir(uniffiOutDir)
     outputs.file(jniLibsDir.file("arm64-v8a/libpass_core.so"))
@@ -191,6 +193,7 @@ val buildRustCore = tasks.register("buildRustCore") {
                 "generate",
                 "--library", hostLibFile.absolutePath,
                 "--language", "kotlin",
+                "--config", bindingsConfig.absolutePath,
                 "--no-format",
                 "--out-dir", outDirFile.absolutePath
             ),
@@ -213,6 +216,8 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.autofill:autofill:1.3.0")
+    implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")

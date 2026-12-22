@@ -1,0 +1,12 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="search" android:shortcutShortLabel="@string/shortcut_search"
+        android:icon="@android:drawable/ic_menu_search">
+        <intent android:action="dev.mxwq.pass.SEARCH" android:targetPackage="dev.mxwq.pass"
+            android:targetClass="dev.mxwq.pass.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="create" android:shortcutShortLabel="@string/shortcut_create"
+        android:icon="@android:drawable/ic_input_add">
+        <intent android:action="dev.mxwq.pass.CREATE" android:targetPackage="dev.mxwq.pass"
+            android:targetClass="dev.mxwq.pass.MainActivity" />
+    </shortcut>
+</shortcuts>

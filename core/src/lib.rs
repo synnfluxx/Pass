@@ -1230,42 +1230,32 @@ impl VaultHandle {
         client_data_json_b64url: String,
         user_verified: bool,
     ) -> Result<PasskeyAssertion, PassError> {
-        let rp = rp_id.trim().to_lowercase();
-        let mut guard = self.lock_state()?;
-        let (st, _flock) = self.prepare_write_locked(&mut guard)?;
-
-        let idx = st
-            .payload
-            .passkeys
-            .iter()
-            .position(|p| {
-                p.deleted_at.is_none() && p.credential_id == credential_id && p.rp_id == rp
-            })
-            .ok_or(PassError::EntryNotFound)?;
-
-        let old_count = st.payload.passkeys[idx].sign_count;
-        let next_count = old_count.saturating_add(1);
-        let assertion = passkey::sign_assertion(
-            &st.payload.passkeys[idx],
-            next_count,
+        self.sign_passkey_inner(
+            &rp_id.trim().to_lowercase(),
+            &credential_id,
             &client_data_json_b64url,
             user_verified,
+            None,
         )
-        .map_err(PassError::Passkey)?;
+    }
 
-        let old_updated = st.payload.passkeys[idx].updated_at;
-        let old_rev = st.payload.passkeys[idx].revision;
-        st.payload.passkeys[idx].sign_count = next_count;
-        st.payload.passkeys[idx].updated_at = now_unix().max(old_updated);
-        st.payload.passkeys[idx].revision = old_rev.saturating_add(1);
-
-        if let Err(err) = self.write_state_locked(st) {
-            st.payload.passkeys[idx].sign_count = old_count;
-            st.payload.passkeys[idx].updated_at = old_updated;
-            st.payload.passkeys[idx].revision = old_rev;
-            return Err(err);
-        }
-        Ok(assertion)
+    /// Kotlin must derive expected_origin from the caller's signing certificate
+    /// after verifying its Digital Asset Links association with rp_id.
+    pub fn sign_android_passkey(
+        &self,
+        rp_id: String,
+        credential_id: String,
+        client_data_json_b64url: String,
+        expected_origin: String,
+        user_verified: bool,
+    ) -> Result<PasskeyAssertion, PassError> {
+        self.sign_passkey_inner(
+            &rp_id,
+            &credential_id,
+            &client_data_json_b64url,
+            user_verified,
+            Some(&expected_origin),
+        )
     }
 
     pub fn delete_passkey(&self, id: String) -> Result<(), PassError> {
@@ -1392,6 +1382,52 @@ impl VaultHandle {
 }
 
 impl VaultHandle {
+    fn sign_passkey_inner(
+        &self,
+        rp: &str,
+        credential_id: &str,
+        client_data_json_b64url: &str,
+        user_verified: bool,
+        android_origin: Option<&str>,
+    ) -> Result<PasskeyAssertion, PassError> {
+        let mut guard = self.lock_state()?;
+        let (st, _flock) = self.prepare_write_locked(&mut guard)?;
+
+        let idx = st
+            .payload
+            .passkeys
+            .iter()
+            .position(|p| {
+                p.deleted_at.is_none() && p.credential_id == credential_id && p.rp_id == rp
+            })
+            .ok_or(PassError::EntryNotFound)?;
+
+        let old_count = st.payload.passkeys[idx].sign_count;
+        let next_count = old_count.saturating_add(1);
+        let assertion = passkey::sign_assertion_with_origin(
+            &st.payload.passkeys[idx],
+            next_count,
+            client_data_json_b64url,
+            user_verified,
+            android_origin,
+        )
+        .map_err(PassError::Passkey)?;
+
+        let old_updated = st.payload.passkeys[idx].updated_at;
+        let old_rev = st.payload.passkeys[idx].revision;
+        st.payload.passkeys[idx].sign_count = next_count;
+        st.payload.passkeys[idx].updated_at = now_unix().max(old_updated);
+        st.payload.passkeys[idx].revision = old_rev.saturating_add(1);
+
+        if let Err(err) = self.write_state_locked(st) {
+            st.payload.passkeys[idx].sign_count = old_count;
+            st.payload.passkeys[idx].updated_at = old_updated;
+            st.payload.passkeys[idx].revision = old_rev;
+            return Err(err);
+        }
+        Ok(assertion)
+    }
+
     fn lock_state(&self) -> Result<MutexGuard<'_, Option<UnlockedState>>, PassError> {
         self.state.lock().map_err(|_| PassError::Locked)
     }
@@ -2052,6 +2088,86 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn android_passkey_requires_exact_rp_verified_user_and_certificate_origin() {
+        let dir = private_tempdir();
+        let path = dir.path().join("android.passvault");
+        let h = VaultHandle::create(path.to_string_lossy().into_owned(), STRONG_PW.into()).unwrap();
+        let rp = "example.com";
+        let id = h
+            .create_passkey(
+                rp.into(),
+                "Example".into(),
+                "dXNlcg".into(),
+                "user".into(),
+                "User".into(),
+                vec![],
+                true,
+            )
+            .unwrap()
+            .credential_id;
+        let origin = format!("android:apk-key-hash:{}", "A".repeat(43));
+        let data = |o: &str| {
+            format!(
+                r#"{{"type":"webauthn.get","challenge":"YWJj","origin":"{o}","crossOrigin":false}}"#
+            )
+        };
+        let sign = |rp: &str, json: &str, expected: &str, uv| {
+            h.sign_android_passkey(
+                rp.into(),
+                id.clone(),
+                passkey::b64url_encode(json.as_bytes()),
+                expected.into(),
+                uv,
+            )
+        };
+        let valid = data(&origin);
+        for other in [
+            "other.com",
+            "sub.example.com",
+            "Example.com",
+            "example.com ",
+        ] {
+            assert!(matches!(
+                sign(other, &valid, &origin, true),
+                Err(PassError::EntryNotFound)
+            ));
+        }
+        assert!(sign(rp, &valid, &origin, false).is_err());
+        assert!(sign(rp, &valid, &origin.replace('A', "Q"), true).is_err());
+        assert!(h
+            .sign_passkey(
+                id.clone(),
+                rp.into(),
+                passkey::b64url_encode(valid.as_bytes()),
+                true
+            )
+            .is_err());
+        for bad in [
+            "https://example.com".into(),
+            format!("{origin}="),
+            format!("{}B", &origin[..origin.len() - 1]),
+            origin[..origin.len() - 1].into(),
+            origin.replacen('A', "+", 1),
+            origin.replace("android:", "Android:"),
+        ] {
+            assert!(sign(rp, &data(&bad), &bad, true).is_err(), "{bad}");
+        }
+        for bad in [
+            valid.replace("webauthn.get", "webauthn.create"),
+            valid.replace("YWJj", ""),
+            valid.replace("YWJj", "a+b"),
+            valid.replace("false", "true"),
+            valid.replace("false", "null"),
+        ] {
+            assert!(sign(rp, &bad, &origin, true).is_err(), "{bad}");
+        }
+        let assertion = sign(rp, &valid, &origin, true).unwrap();
+        assert_eq!(assertion.credential_id, id);
+        let auth = passkey::b64url_decode(&assertion.authenticator_data_b64url).unwrap();
+        assert_eq!(&auth[32..], &[0x05, 0, 0, 0, 1]);
     }
 
     #[test]

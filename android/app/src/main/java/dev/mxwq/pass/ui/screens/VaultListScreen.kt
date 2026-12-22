@@ -40,6 +40,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +73,12 @@ private const val FILTER_ALL = "__ALL__"
 private const val FILTER_2FA = "__2FA__"
 
 class VaultListState {
+    var focusSearch by mutableStateOf(false)
+    fun requestSearch() {
+        query = ""
+        filter = FILTER_ALL
+        focusSearch = true
+    }
     var query by mutableStateOf("")
     var filter by mutableStateOf(FILTER_ALL)
     val scroll = LazyListState()
@@ -91,6 +99,13 @@ fun VaultListScreen(
     onCopyTotp: (String, String) -> Unit
 ) {
     val query = listState.query
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(listState.focusSearch) {
+        if (listState.focusSearch) {
+            searchFocus.requestFocus()
+            listState.focusSearch = false
+        }
+    }
     val selectedFilter = listState.filter
     var foldersOpen by remember { mutableStateOf(false) }
     LaunchedEffect(state.folders, selectedFilter) {
@@ -229,7 +244,8 @@ fun VaultListScreen(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
                     cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.weight(1f).then(field).semantics { contentDescription = "Search vault" },
+                    modifier = Modifier.weight(1f).then(field).focusRequester(searchFocus)
+                        .semantics { contentDescription = "Search vault" },
                     decorationBox = { input ->
                         Row(
                             Modifier.heightIn(min = 48.dp).padding(start = 12.dp),

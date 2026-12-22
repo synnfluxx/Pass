@@ -1,6 +1,7 @@
 package dev.mxwq.pass
 
 import android.os.Bundle
+import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -96,9 +97,24 @@ private sealed class AppScreen {
 }
 
 class MainActivity : FragmentActivity() {
+    private var shortcut by mutableStateOf<String?>(null)
+
+    override fun onResume() {
+        super.onResume()
+        // A form that finishes immediately after commit can lose Android's save IntentSender.
+        if (intent.action != Intent.ACTION_MAIN) return
+        val ticket = dev.mxwq.pass.autofill.requests.unclaimed { it.password != null } ?: return
+        startActivity(Intent(this, dev.mxwq.pass.autofill.AutofillAuthActivity::class.java).setAction(ticket))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shortcut = intent.action
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) shortcut = intent.action
         // Prevent screenshots and Recents thumbnails across all screens.
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
@@ -157,6 +173,19 @@ class MainActivity : FragmentActivity() {
 
                             else -> {
                                 val listState = remember { VaultListState() }
+                                LaunchedEffect(shortcut) {
+                                    val destination = shortcutDestination(shortcut, state.isUnlocked)
+                                    shortcut = null
+                                    if (screen is AppScreen.Editor || screen is AppScreen.Settings) return@LaunchedEffect
+                                    when (destination) {
+                                        ShortcutDestination.Create -> screen = AppScreen.Editor(null)
+                                        ShortcutDestination.Search -> {
+                                            screen = AppScreen.List
+                                            listState.requestSearch()
+                                        }
+                                        null -> Unit
+                                    }
+                                }
                                 BackHandler(enabled = screen !is AppScreen.List) {
                                     screen = when (val cur = screen) {
                                         is AppScreen.Editor -> {

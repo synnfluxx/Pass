@@ -101,8 +101,27 @@ pub fn sign_assertion(
     client_data_json_b64url: &str,
     user_verified: bool,
 ) -> Result<PasskeyAssertion, String> {
+    sign_assertion_with_origin(
+        record,
+        sign_count,
+        client_data_json_b64url,
+        user_verified,
+        None,
+    )
+}
+
+pub(crate) fn sign_assertion_with_origin(
+    record: &PasskeyRecord,
+    sign_count: u32,
+    client_data_json_b64url: &str,
+    user_verified: bool,
+    android_origin: Option<&str>,
+) -> Result<PasskeyAssertion, String> {
+    if android_origin.is_some() && !user_verified {
+        return Err("Android passkeys require user verification".into());
+    }
     let client_data_json = b64url_decode(client_data_json_b64url)?;
-    validate_client_data_for_rp(&client_data_json, &record.rp_id)?;
+    validate_client_data_for_rp(&client_data_json, &record.rp_id, android_origin)?;
 
     let signing_key = SigningKey::from_slice(&record.private_key_bytes)
         .map_err(|e| format!("Invalid P-256 private key: {e}"))?;
@@ -129,7 +148,11 @@ pub fn sign_assertion(
     })
 }
 
-fn validate_client_data_for_rp(client_data_json: &[u8], rp_id: &str) -> Result<(), String> {
+fn validate_client_data_for_rp(
+    client_data_json: &[u8],
+    rp_id: &str,
+    android_origin: Option<&str>,
+) -> Result<(), String> {
     if client_data_json.is_empty() || client_data_json.len() > MAX_CLIENT_DATA_BYTES {
         return Err("clientDataJSON exceeds allowed size".into());
     }
@@ -162,6 +185,17 @@ fn validate_client_data_for_rp(client_data_json: &[u8], rp_id: &str) -> Result<(
         .get("origin")
         .and_then(|v| v.as_str())
         .ok_or("Missing origin in clientDataJSON")?;
+    if let Some(expected) = android_origin {
+        let hash = origin
+            .strip_prefix("android:apk-key-hash:")
+            .filter(|hash| hash.len() == 43 && origin == expected)
+            .ok_or("Invalid Android origin")?;
+        let digest = b64url_decode(hash)?;
+        if digest.len() != 32 || b64url_encode(&digest) != hash {
+            return Err("Invalid Android certificate hash".into());
+        }
+        return Ok(());
+    }
     let host = extract_origin_host(origin)?;
     if !is_valid_rp_for_host(rp_id, &host) {
         return Err(format!(

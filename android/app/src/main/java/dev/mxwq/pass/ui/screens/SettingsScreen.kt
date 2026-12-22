@@ -1,5 +1,7 @@
 package dev.mxwq.pass.ui.screens
 
+import dev.mxwq.pass.SystemIntegrationSettings
+
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -122,6 +124,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
                 )
             }
+            SettingsSection("ANDROID") { SystemIntegrationSettings() }
             SettingsSection("SYNC") {
                 if (state.isSyncConfigured) {
                     val statusText = when {
