@@ -1267,9 +1267,13 @@ impl VaultHandle {
         client_data_hash: Vec<u8>,
         user_verified: bool,
     ) -> Result<PasskeyAssertion, PassError> {
-        self.sign_passkey_commit(&rp_id.trim().to_lowercase(), &credential_id, |rec, next_count| {
-            passkey::sign_assertion_with_hash(rec, next_count, &client_data_hash, user_verified)
-        })
+        self.sign_passkey_commit(
+            &rp_id.trim().to_lowercase(),
+            &credential_id,
+            |rec, next_count| {
+                passkey::sign_assertion_with_hash(rec, next_count, &client_data_hash, user_verified)
+            },
+        )
     }
 
     pub fn delete_passkey(&self, id: String) -> Result<(), PassError> {
@@ -1438,7 +1442,8 @@ impl VaultHandle {
 
         let old_count = st.payload.passkeys[idx].sign_count;
         let next_count = old_count.saturating_add(1);
-        let assertion = sign_fn(&st.payload.passkeys[idx], next_count).map_err(PassError::Passkey)?;
+        let assertion =
+            sign_fn(&st.payload.passkeys[idx], next_count).map_err(PassError::Passkey)?;
 
         let old_updated = st.payload.passkeys[idx].updated_at;
         let old_rev = st.payload.passkeys[idx].revision;

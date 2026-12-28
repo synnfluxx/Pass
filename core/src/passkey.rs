@@ -541,7 +541,9 @@ mod tests {
         let auth_hash = b64url_decode(&assertion_hash.authenticator_data_b64url).unwrap();
         assert_eq!(auth_hash[32], 0x05);
         assert_eq!(u32::from_be_bytes(auth_hash[33..37].try_into().unwrap()), 3);
-        let sig_hash = DerSignature::from_bytes(&b64url_decode(&assertion_hash.signature_b64url).unwrap()).unwrap();
+        let sig_hash =
+            DerSignature::from_bytes(&b64url_decode(&assertion_hash.signature_b64url).unwrap())
+                .unwrap();
         let mut payload_hash = auth_hash;
         payload_hash.extend_from_slice(&hash_bytes);
         verifying_key.verify(&payload_hash, &sig_hash).unwrap();
