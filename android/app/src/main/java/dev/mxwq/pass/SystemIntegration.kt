@@ -33,16 +33,19 @@ internal fun shortcutDestination(action: String?, unlocked: Boolean): ShortcutDe
 
 internal fun supportsSystemCredentials(api: Int) = api >= 34
 
+internal fun isPassAutofillProvider(packageName: String?, className: String?) =
+    packageName == "dev.mxwq.pass" &&
+        className == "dev.mxwq.pass.autofill.PassAutofillService"
+
 @Composable
 internal fun SystemIntegrationSettings() {
     val context = LocalContext.current
     var autofill by remember { mutableStateOf(false) }
     var credentials by remember { mutableStateOf(false) }
-    val provider = remember {
-        ComponentName(context, "dev.mxwq.pass.credentials.PassCredentialProviderService")
-    }
+    val provider = remember { ComponentName(context, "dev.mxwq.pass.credentials.PassCredentialProviderService") }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        autofill = context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true
+        val selected = context.getSystemService(AutofillManager::class.java)?.autofillServiceComponentName
+        autofill = isPassAutofillProvider(selected?.packageName, selected?.className)
         if (Build.VERSION.SDK_INT >= 34) {
             credentials = runCatching {
                 context.getSystemService(CredentialManager::class.java)
@@ -57,15 +60,13 @@ internal fun SystemIntegrationSettings() {
     }
     IntegrationAction("Autofill", if (autofill) "Enabled · Gboard and apps" else "Apps and websites",
         if (autofill) "Manage" else "Enable") {
-        if (autofill) settings(Intent(Settings.ACTION_SYNC_SETTINGS))
-        else settings(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}")))
+        settings(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}")))
     }
     if (supportsSystemCredentials(Build.VERSION.SDK_INT)) {
         IntegrationAction("Passwords & passkeys", if (credentials) "Enabled" else "Choose Pass as a provider",
             if (credentials) "Manage" else "Enable") {
             if (Build.VERSION.SDK_INT >= 34) {
-                if (credentials) settings(Intent(Settings.ACTION_SYNC_SETTINGS))
-                else runCatching {
+                runCatching {
                     androidx.credentials.CredentialManager.create(context).createSettingsPendingIntent().send()
                 }.onFailure { settings(Intent(Settings.ACTION_SYNC_SETTINGS)) }
             }

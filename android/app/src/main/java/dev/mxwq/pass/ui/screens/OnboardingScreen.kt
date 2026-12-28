@@ -14,7 +14,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import dev.mxwq.pass.ui.components.StrengthProgressBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -48,7 +48,7 @@ fun OnboardingScreen(
     onCreateLocal: (masterPassword: String) -> Unit
 ) {
     var mode by remember { mutableIntStateOf(0) } // 0 = Connect Server, 1 = Create Local
-    var serverUrl by remember { mutableStateOf("https://twoogether.duckdns.org/pass-sync") }
+    var serverUrl by remember { mutableStateOf("https://homesrv.tail4135d8.ts.net/pass-sync") }
     var token by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
@@ -141,11 +141,12 @@ fun OnboardingScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LinearProgressIndicator(
-                        progress = { (score / 100f).coerceIn(0f, 1f) },
+                    StrengthProgressBar(
+                        progress = score / 100f,
                         color = color,
                         trackColor = colors.outline,
-                        modifier = Modifier.weight(1f).height(2.dp)
+                        height = 3.dp,
+                        modifier = Modifier.weight(1f)
                     )
                     Text("$score% ${strength.label}", style = MaterialTheme.typography.labelSmall, color = color)
                 }

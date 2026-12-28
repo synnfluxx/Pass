@@ -52,4 +52,10 @@ class SystemIntegrationTest {
         assertTrue(supportsSystemCredentials(34))
         assertTrue(supportsSystemCredentials(36))
     }
+
+    @Test fun autofillStatusOnlyReportsPassAsSelectedProvider() {
+        assertTrue(isPassAutofillProvider("dev.mxwq.pass", "dev.mxwq.pass.autofill.PassAutofillService"))
+        assertFalse(isPassAutofillProvider("com.google.android.gms", "com.google.android.gms.autofill.Service"))
+        assertFalse(isPassAutofillProvider(null, null))
+    }
 }

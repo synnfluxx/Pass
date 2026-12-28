@@ -42,6 +42,7 @@ data class VaultUiState(
     val isBusy: Boolean = false,
     val entries: List<EntrySummary> = emptyList(),
     val folders: List<String> = emptyList(),
+    val collapsedFolders: Set<String> = emptySet(),
     val biometryEnabled: Boolean = false,
     val isSyncConfigured: Boolean = false,
     val syncServerUrl: String = "",
@@ -137,9 +138,21 @@ class VaultRepository(context: Context) {
                 syncServerUrl = syncUrl,
                 syncLastSyncedAtMs = prefs.syncLastSyncedAtEpochMs,
                 autoLockMinutes = prefs.autoLockMinutes,
-                clipboardClearSeconds = prefs.clipboardClearSeconds
+                clipboardClearSeconds = prefs.clipboardClearSeconds,
+                collapsedFolders = prefs.collapsedFolders
             )
         }
+    }
+
+    fun toggleFolderCollapsed(folderPath: String) {
+        val key = folderPath.trim().lowercase()
+        if (key.isEmpty()) return
+        val next = prefs.collapsedFolders.toMutableSet()
+        if (!next.add(key)) {
+            next.remove(key)
+        }
+        prefs.collapsedFolders = next
+        _state.update { it.copy(collapsedFolders = next) }
     }
 
     fun clearError() {

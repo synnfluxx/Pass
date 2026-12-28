@@ -1,3 +1,5 @@
+name: pass-sync
+
 services:
   pass-sync:
     build: .
@@ -9,23 +11,18 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    mem_limit: 128m
+    mem_limit: 96m
     cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
     ports:
       - "127.0.0.1:8088:8088"
     volumes:
       - pass_sync_data:/data
       - ./backups:/backups
-    networks:
-      - default
-      - caddy_net
 
 volumes:
   pass_sync_data:
-
-networks:
-  caddy_net:
-    external: true
-    # Check exact network name of twogether-caddy-1:
-    #   docker inspect twogether-caddy-1 --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
-    name: ${CADDY_NETWORK:-twogether_default}

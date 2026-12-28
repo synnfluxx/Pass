@@ -7,10 +7,28 @@ import org.junit.Test
 class CredentialPolicyTest {
     @Test fun registrationRequiresPlatformEs256AndSupportedOptions() {
         assertTrue(supportedRegistration(listOf(-257L, -7L), "platform", "required", "none"))
+        assertTrue(supportedRegistration(listOf(-7L), null, "preferred", "direct"))
+        assertTrue(supportedRegistration(listOf(-7L), null, "preferred", "indirect"))
+        assertTrue(supportedRegistration(emptyList(), null, null, null))
         assertFalse(supportedRegistration(listOf(-257L), null, null, null))
         assertFalse(supportedRegistration(listOf(-7L), "cross-platform", null, null))
         assertFalse(supportedRegistration(listOf(-7L), null, "sometimes", null))
         assertFalse(supportedRegistration(listOf(-7L), null, null, "enterprise"))
+    }
+
+    @Test fun privilegedBrowserAllowlistCoversMajorBrowsers() {
+        for (pkg in listOf(
+            "com.android.chrome",
+            "org.mozilla.firefox",
+            "com.brave.browser",
+            "com.microsoft.emmx",
+            "com.sec.android.app.sbrowser",
+            "com.yandex.browser",
+            "com.opera.browser",
+            "com.vivaldi.browser",
+        )) {
+            assertTrue(pkg, PRIVILEGED_BROWSERS[pkg]?.isNotEmpty() == true)
+        }
     }
 
     @Test fun passwordScopeRequiresExactHttpsHostAndDefaultPort() {

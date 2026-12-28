@@ -3,6 +3,7 @@ package dev.mxwq.pass.credentials
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.annotation.RequiresApi
@@ -49,7 +50,8 @@ class CredentialActivity : FragmentActivity() {
                     LaunchedEffect(Unit) {
                         try {
                             request = withContext(Dispatchers.IO) { Request() }
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            Log.w("PassCredential", "Credential request rejected: ${e.javaClass.simpleName}")
                             finish()
                         }
                     }
@@ -98,11 +100,11 @@ class CredentialActivity : FragmentActivity() {
                 caller = Caller(request.callingAppInfo)
                 save = null
                 if (operation.passkey) {
-                    val input = request.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().single()
+                    val input = request.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().first()
                     passkey = PasskeyRequest(caller, input.requestJson, input.clientDataHash, false)
                     allowed = emptySet()
                 } else {
-                    allowed = request.credentialOptions.filterIsInstance<GetPasswordOption>().single().allowedUserIds
+                    allowed = request.credentialOptions.filterIsInstance<GetPasswordOption>().first().allowedUserIds
                     passkey = null
                 }
             }
@@ -187,7 +189,8 @@ class CredentialActivity : FragmentActivity() {
         LaunchedEffect(request) {
             try {
                 choices = withContext(Dispatchers.IO) { request.choices(requireNotNull(vault)) }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("PassCredential", "Failed to load credential choices: ${e.javaClass.simpleName}")
                 finish()
             }
         }
@@ -210,7 +213,8 @@ class CredentialActivity : FragmentActivity() {
                                             approval.isApproved(SystemClock.elapsedRealtime(), repo.sessionEpoch)) {
                                             setResult(RESULT_OK, output)
                                         }
-                                    } catch (_: Exception) {
+                                    } catch (e: Exception) {
+                                        Log.w("PassCredential", "Failed to complete credential request: ${e.javaClass.simpleName}")
                                         setResult(RESULT_CANCELED)
                                     } finally {
                                         finish()

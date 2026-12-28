@@ -15,9 +15,10 @@ internal fun matchesWebsite(site: String, web: String): Boolean {
 
 internal fun supportedRegistration(
     algorithms: List<Long>, attachment: String?, resident: String?, attestation: String?
-): Boolean = -7L in algorithms && (attachment == null || attachment == "platform") &&
+): Boolean = (algorithms.isEmpty() || -7L in algorithms) &&
+    (attachment == null || attachment == "platform") &&
     resident in listOf(null, "required", "preferred", "discouraged") &&
-    (attestation == null || attestation == "none")
+    attestation in listOf(null, "none", "indirect", "direct")
 
 private fun validDomain(host: String): Boolean {
     if (host.length !in 3..253 || !host.split('.').all(label::matches)) return false

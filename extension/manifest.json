@@ -14,6 +14,10 @@
     "activeTab",
     "scripting"
   ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
@@ -27,18 +31,17 @@
       "128": "icons/icon-128.png"
     }
   },
+  "web_accessible_resources": [
+    {
+      "resources": ["passkey-inject.js"],
+      "matches": ["https://*/*", "http://localhost/*"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*"],
-      "js": ["passkey-inject.js"],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": ["https://*/*", "http://localhost/*"],
       "js": ["passkey-bridge.js"],
-      "run_at": "document_start",
-      "world": "ISOLATED"
+      "run_at": "document_start"
     }
   ]
 }

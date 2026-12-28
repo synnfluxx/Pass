@@ -218,7 +218,8 @@ class MainActivity : FragmentActivity() {
                                                         clearAfterSeconds = state.clipboardClearSeconds
                                                     )
                                                     repo.showToast("2FA code copied")
-                                                }
+                                                },
+                                                onToggleFolder = repo::toggleFolderCollapsed
                                             )
                                         },
                                         detail = { id ->

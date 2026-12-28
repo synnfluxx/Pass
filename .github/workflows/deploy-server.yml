@@ -34,13 +34,30 @@ jobs:
           go test -race ./...
 
   deploy:
-    name: Deploy to VPS
+    name: Deploy to homesrv
     needs: test
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Build linux/amd64 binary
+        working-directory: server
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/pass-sync ./cmd/pass-sync
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
 
       - name: Validate SSH deploy secret
         env:
@@ -51,14 +68,13 @@ jobs:
             exit 1
           fi
 
-      - name: Deploy server/ via SSH & docker compose
+      - name: Deploy pass-sync via SSH & docker compose
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '177.202.89.117' }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/opt/pass-sync' }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '100.73.143.57' }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'admin' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/home/admin/pass-sync' }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
-          CADDY_NETWORK: ${{ secrets.CADDY_NETWORK || 'twogether_default' }}
         run: |
           set -euo pipefail
           SSH_DIR="$HOME/.ssh"
@@ -72,18 +88,35 @@ jobs:
           ssh-keyscan -p "$DEPLOY_SSH_PORT" -H "$DEPLOY_HOST" >> "$SSH_DIR/known_hosts" 2>/dev/null
           SSH_OPTS="-i $KEY_FILE -p $DEPLOY_SSH_PORT -o StrictHostKeyChecking=yes -o BatchMode=yes"
 
-          # Create target directory without touching any existing Docker containers or backups
-          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_PATH}/backups' && chown 65532:65532 '${DEPLOY_PATH}/backups' && chmod 700 '${DEPLOY_PATH}/backups'"
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_PATH}/scripts' '${DEPLOY_PATH}/backups' '${DEPLOY_PATH}/build_dirs/data' '${DEPLOY_PATH}/build_dirs/backups'"
 
-          # Sync server/ sources while preserving backups/
-          rsync -az --delete --exclude 'backups/' -e "ssh $SSH_OPTS" server/ "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/"
+          scp -i "$KEY_FILE" -P "$DEPLOY_SSH_PORT" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            /tmp/pass-sync "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/pass-sync"
+          scp -i "$KEY_FILE" -P "$DEPLOY_SSH_PORT" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            server/docker-compose.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/docker-compose.yml"
+          scp -i "$KEY_FILE" -P "$DEPLOY_SSH_PORT" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            server/scripts/backup.sh "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/backup.sh"
 
-          # Rebuild and restart ONLY the pass-sync container and verify healthcheck
           ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s <<EOF
           set -euo pipefail
           cd "${DEPLOY_PATH}"
-          chmod +x scripts/backup.sh
-          CADDY_NETWORK="${CADDY_NETWORK}" docker compose up -d --build --remove-orphans
+          chmod +x pass-sync scripts/backup.sh
+          cat > Dockerfile <<'DOCKER'
+          FROM gcr.io/distroless/static-debian12:nonroot
+          COPY pass-sync /pass-sync
+          COPY --chown=65532:65532 build_dirs/data /data
+          COPY --chown=65532:65532 build_dirs/backups /backups
+          USER 65532:65532
+          EXPOSE 8088
+          ENV PASS_SYNC_DB=/data/pass-sync.db \\
+              PASS_SYNC_LISTEN=0.0.0.0:8088
+          HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
+              CMD ["/pass-sync", "healthcheck"]
+          ENTRYPOINT ["/pass-sync"]
+          CMD ["serve"]
+          DOCKER
+          docker compose up -d --build --remove-orphans
+          docker image prune -f >/dev/null
           for i in \$(seq 1 15); do
             if docker exec pass-sync /pass-sync healthcheck >/dev/null 2>&1; then
               echo "pass-sync is healthy."

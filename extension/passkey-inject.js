@@ -1,5 +1,12 @@
 (() => {
+  // Bail out if the browser ignored manifest world="MAIN" and ran us in an isolated extension world.
+  if (globalThis.browser?.runtime?.id || globalThis.chrome?.runtime?.id) return;
   if (!navigator.credentials) return;
+  const INSTALL_GUARD = Symbol.for("__pass_webauthn_installed_v1");
+  if (navigator.credentials[INSTALL_GUARD]) return;
+  try {
+    Object.defineProperty(navigator.credentials, INSTALL_GUARD, { value: true });
+  } catch {}
 
   // Capture intrinsics at document_start so page scripts cannot tamper with them.
   const NativePromise = Promise;
@@ -10,8 +17,11 @@
   const NativeObjectHasOwn = Object.hasOwn;
   const NativeSetPrototypeOf = Object.setPrototypeOf;
   const NativeToString = Object.prototype.toString;
-  const nativePostMessage = window.postMessage.bind(window);
-  const nativeAddEventListener = window.addEventListener.bind(window);
+  const NativeJSONStringify = JSON.stringify;
+  const NativeJSONParse = JSON.parse;
+  const NativeCustomEvent = CustomEvent;
+  const nativeDocDispatch = Document.prototype.dispatchEvent.bind(document);
+  const nativeDocAddListener = Document.prototype.addEventListener.bind(document);
   const nativeBtoa = window.btoa.bind(window);
   const nativeAtob = window.atob.bind(window);
   const nativeSetTimeout = window.setTimeout.bind(window);
@@ -23,20 +33,31 @@
   const NativeAssertionResponse =
     typeof AuthenticatorAssertionResponse !== "undefined" ? AuthenticatorAssertionResponse : null;
 
-  const origCreate = navigator.credentials.create.bind(navigator.credentials);
-  const origGet = navigator.credentials.get.bind(navigator.credentials);
+  const credsProto =
+    typeof CredentialsContainer !== "undefined" && CredentialsContainer.prototype
+      ? CredentialsContainer.prototype
+      : null;
+  const rawCreate = credsProto?.create ?? navigator.credentials.create;
+  const rawGet = credsProto?.get ?? navigator.credentials.get;
+  const origCreate = (options) => rawCreate.call(navigator.credentials, options);
+  const origGet = (options) => rawGet.call(navigator.credentials, options);
 
-  const CHANNEL_REQ = "PASS_WEBAUTHN_REQ";
-  const CHANNEL_RES = "PASS_WEBAUTHN_RES";
+  const EVENT_REQ = "pass-webauthn-req-v1";
+  const EVENT_RES = "pass-webauthn-res-v1";
   const BRIDGE_TIMEOUT_MS = 90000;
   let reqCounter = 1;
   const inflight = new NativeMap();
 
-  nativeAddEventListener("message", (event) => {
-    if (event.source !== window || event.origin !== window.location.origin) return;
-    const msg = event.data;
-    if (!msg || typeof msg !== "object" || !NativeObjectHasOwn(msg, "channel")) return;
-    if (msg.channel !== CHANNEL_RES) return;
+  nativeDocAddListener(EVENT_RES, (event) => {
+    const raw = event?.detail;
+    if (typeof raw !== "string") return;
+    let msg;
+    try {
+      msg = NativeJSONParse(raw);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object" || !NativeObjectHasOwn(msg, "id")) return;
     const entry = inflight.get(msg.id);
     if (entry) {
       inflight.delete(msg.id);
@@ -48,7 +69,7 @@
   function sendAbort(id) {
     if (window.location.origin === "null") return;
     try {
-      nativePostMessage({ channel: CHANNEL_REQ, id, action: "abort" }, window.location.origin);
+      nativeDocDispatch(new NativeCustomEvent(EVENT_REQ, { detail: NativeJSONStringify({ id, action: "abort" }) }));
     } catch {}
   }
 
@@ -95,7 +116,9 @@
       signal?.addEventListener("abort", onAbort, { once: true });
 
       try {
-        nativePostMessage({ channel: CHANNEL_REQ, id, action, payload }, window.location.origin);
+        nativeDocDispatch(
+          new NativeCustomEvent(EVENT_REQ, { detail: NativeJSONStringify({ id, action, payload }) })
+        );
       } catch {
         inflight.delete(id);
         nativeClearTimeout(timer);
@@ -145,7 +168,7 @@
     return out;
   }
 
-  navigator.credentials.create = async function (options) {
+  const wrappedCreate = async function (options) {
     const pk = options && typeof options === "object" ? options.publicKey : null;
     if (!pk || typeof pk !== "object") {
       return origCreate(options);
@@ -269,7 +292,7 @@
     return cred;
   };
 
-  navigator.credentials.get = async function (options) {
+  const wrappedGet = async function (options) {
     const pk = options && typeof options === "object" ? options.publicKey : null;
     if (!pk || typeof pk !== "object") {
       return origGet(options);
@@ -360,4 +383,15 @@
     }
     return cred;
   };
+
+  if (credsProto) {
+    try {
+      credsProto.create = wrappedCreate;
+      credsProto.get = wrappedGet;
+    } catch {}
+  }
+  try {
+    navigator.credentials.create = wrappedCreate;
+    navigator.credentials.get = wrappedGet;
+  } catch {}
 })();

@@ -69,7 +69,7 @@ fun SettingsScreen(
     onDeleteFolder: (String) -> Unit
 ) {
     var syncUrl by remember(state.syncServerUrl) {
-        mutableStateOf(state.syncServerUrl.ifBlank { "https://twoogether.duckdns.org/pass-sync" })
+        mutableStateOf(state.syncServerUrl.ifBlank { "https://homesrv.tail4135d8.ts.net/pass-sync" })
     }
     var syncToken by remember { mutableStateOf("") }
     var syncConfigErr by remember { mutableStateOf<String?>(null) }

@@ -14,6 +14,7 @@ const entriesList = document.getElementById("entries-list");
 const domainPill = document.getElementById("domain-pill");
 const toastEl = document.getElementById("toast");
 const lockBtn = document.getElementById("lock-btn");
+const tabsEl = document.querySelector(".tabs");
 const tabLogins = document.getElementById("tab-logins");
 const tabPasskeys = document.getElementById("tab-passkeys");
 
@@ -184,6 +185,7 @@ tabLogins.addEventListener("click", () => {
   tabLogins.classList.add("active");
   tabPasskeys.classList.remove("active");
   searchWrap.classList.remove("hidden");
+  tabsEl?.classList.remove("no-search");
   loadActiveTab();
 });
 
@@ -192,6 +194,7 @@ tabPasskeys.addEventListener("click", () => {
   tabPasskeys.classList.add("active");
   tabLogins.classList.remove("active");
   searchWrap.classList.add("hidden");
+  tabsEl?.classList.add("no-search");
   loadActiveTab();
 });
 
@@ -236,6 +239,7 @@ async function loadPasskeys() {
 
 function renderEntries(entries) {
   entriesList.innerHTML = "";
+  entriesList.classList.toggle("is-empty", !entries.length);
   if (!entries.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
@@ -295,6 +299,7 @@ function renderEntries(entries) {
 
 function renderPasskeys(passkeys) {
   entriesList.innerHTML = "";
+  entriesList.classList.toggle("is-empty", !passkeys.length);
   if (!passkeys.length) {
     const empty = document.createElement("div");
     empty.className = "empty";

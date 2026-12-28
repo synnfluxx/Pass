@@ -1258,6 +1258,20 @@ impl VaultHandle {
         )
     }
 
+    /// Signs a passkey assertion using a pre-computed SHA-256 clientDataHash
+    /// supplied by a verified privileged browser through Android Credential Manager.
+    pub fn sign_passkey_with_hash(
+        &self,
+        rp_id: String,
+        credential_id: String,
+        client_data_hash: Vec<u8>,
+        user_verified: bool,
+    ) -> Result<PasskeyAssertion, PassError> {
+        self.sign_passkey_commit(&rp_id.trim().to_lowercase(), &credential_id, |rec, next_count| {
+            passkey::sign_assertion_with_hash(rec, next_count, &client_data_hash, user_verified)
+        })
+    }
+
     pub fn delete_passkey(&self, id: String) -> Result<(), PassError> {
         let mut guard = self.lock_state()?;
         let (st, _flock) = self.prepare_write_locked(&mut guard)?;
@@ -1390,6 +1404,26 @@ impl VaultHandle {
         user_verified: bool,
         android_origin: Option<&str>,
     ) -> Result<PasskeyAssertion, PassError> {
+        self.sign_passkey_commit(rp, credential_id, |rec, next_count| {
+            passkey::sign_assertion_with_origin(
+                rec,
+                next_count,
+                client_data_json_b64url,
+                user_verified,
+                android_origin,
+            )
+        })
+    }
+
+    fn sign_passkey_commit<F>(
+        &self,
+        rp: &str,
+        credential_id: &str,
+        sign_fn: F,
+    ) -> Result<PasskeyAssertion, PassError>
+    where
+        F: FnOnce(&models::PasskeyRecord, u32) -> Result<PasskeyAssertion, String>,
+    {
         let mut guard = self.lock_state()?;
         let (st, _flock) = self.prepare_write_locked(&mut guard)?;
 
@@ -1404,14 +1438,7 @@ impl VaultHandle {
 
         let old_count = st.payload.passkeys[idx].sign_count;
         let next_count = old_count.saturating_add(1);
-        let assertion = passkey::sign_assertion_with_origin(
-            &st.payload.passkeys[idx],
-            next_count,
-            client_data_json_b64url,
-            user_verified,
-            android_origin,
-        )
-        .map_err(PassError::Passkey)?;
+        let assertion = sign_fn(&st.payload.passkeys[idx], next_count).map_err(PassError::Passkey)?;
 
         let old_updated = st.payload.passkeys[idx].updated_at;
         let old_rev = st.payload.passkeys[idx].revision;
