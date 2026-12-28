@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 enum VaultConfig {
-    // TODO(apple-dev-paid): Enable App Group container sharing once PassAutoFill is signed with a paid Apple Developer Team.
+    // The app and sandboxed extensions share this path through their scoped
+    // file entitlements. App Groups remain optional for paid signing.
     static let appGroupID: String? = nil // "group.dev.mxwq.pass"
     static let vaultFileName = "vault.passvault"
     static let settingsFileName = "settings.json"

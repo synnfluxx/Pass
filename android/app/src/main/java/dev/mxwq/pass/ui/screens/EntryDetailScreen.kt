@@ -26,7 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LinearProgressIndicator
+import dev.mxwq.pass.ui.components.StrengthProgressBar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.isSystemInDarkTheme
 import dev.mxwq.pass.ui.theme.strengthColor
@@ -210,11 +210,12 @@ fun EntryDetailScreen(
                     val score = strength.score.toInt()
                     val tint = strengthColor(score, isSystemInDarkTheme())
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        LinearProgressIndicator(
-                            progress = { score / 100f },
-                            modifier = Modifier.weight(1f),
+                        StrengthProgressBar(
+                            progress = score / 100f,
                             color = tint,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            height = 4.dp,
+                            modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(10.dp))
                         Text("$score% ${strength.label}", style = MaterialTheme.typography.labelMedium, color = tint)

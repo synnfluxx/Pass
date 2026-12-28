@@ -2,4 +2,7 @@
 <resources>
     <string name="app_name">Pass</string>
     <string name="autofill_service_name">Pass Autofill</string>
+    <string name="lock_tile">Lock Pass</string>
+    <string name="shortcut_search">Search vault</string>
+    <string name="shortcut_create">New entry</string>
 </resources>

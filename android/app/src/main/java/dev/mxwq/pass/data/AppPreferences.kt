@@ -44,6 +44,10 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getBoolean(KEY_PW_SYMBOLS, true)
         set(value) = prefs.edit().putBoolean(KEY_PW_SYMBOLS, value).apply()
 
+    var collapsedFolders: Set<String>
+        get() = prefs.getStringSet(KEY_COLLAPSED_FOLDERS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_COLLAPSED_FOLDERS, value).apply()
+
     fun clearSyncState() {
         prefs.edit()
             .remove(KEY_SYNC_URL)
@@ -60,5 +64,6 @@ class AppPreferences(private val context: Context) {
         private const val KEY_CLIPBOARD_CLEAR_SEC = "clipboard_clear_seconds"
         private const val KEY_PW_LEN = "default_pw_length"
         private const val KEY_PW_SYMBOLS = "default_pw_symbols"
+        private const val KEY_COLLAPSED_FOLDERS = "collapsed_folders"
     }
 }

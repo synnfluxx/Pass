@@ -29,7 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import dev.mxwq.pass.ui.components.StrengthProgressBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -140,11 +140,12 @@ fun EntryEditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LinearProgressIndicator(
-                                progress = { (score / 100f).coerceIn(0f, 1f) },
+                            StrengthProgressBar(
+                                progress = score / 100f,
                                 color = color,
                                 trackColor = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.weight(1f).height(2.dp)
+                                height = 3.dp,
+                                modifier = Modifier.weight(1f)
                             )
                             Text("$score% ${strength.label}", style = MaterialTheme.typography.labelSmall)
                         }

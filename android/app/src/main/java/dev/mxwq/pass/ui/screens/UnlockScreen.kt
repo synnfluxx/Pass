@@ -24,9 +24,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.res.painterResource
+import dev.mxwq.pass.R
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -146,12 +147,12 @@ internal fun VaultForm(title: String, subtitle: String, content: @Composable () 
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val badge = if (colors.surface.luminance() < 0.5f) Color(0xFFE8E8EA) else Color(0xFF18181B)
-                Box(
-                    Modifier.size(48.dp).background(badge, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(20.dp), tint = colors.onPrimary)
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_pass_glyph),
+                    contentDescription = null,
+                    modifier = Modifier.size(52.dp),
+                    tint = badge
+                )
                 Spacer(Modifier.height(12.dp))
                 Text(
                     title, modifier = Modifier.semantics { heading() },

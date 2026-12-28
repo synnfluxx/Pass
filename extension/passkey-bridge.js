@@ -1,7 +1,7 @@
 (() => {
   const api = globalThis.browser ?? chrome;
-  const CHANNEL_REQ = "PASS_WEBAUTHN_REQ";
-  const CHANNEL_RES = "PASS_WEBAUTHN_RES";
+  const EVENT_REQ = "pass-webauthn-req-v1";
+  const EVENT_RES = "pass-webauthn-res-v1";
   const CLICK_GUARD_MS = 400;
 
   let activeDismiss = null;
@@ -191,11 +191,17 @@
     });
   }
 
-  window.addEventListener("message", async (event) => {
+  document.addEventListener(EVENT_REQ, async (event) => {
     if (window.location.origin === "null") return;
-    if (event.source !== window || event.origin !== window.location.origin) return;
-    const msg = event.data;
-    if (!msg || msg.channel !== CHANNEL_REQ) return;
+    const raw = event?.detail;
+    if (typeof raw !== "string") return;
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
 
     if (msg.action === "abort") {
       if (activeRequestId === msg.id && activeDismiss) {
@@ -206,12 +212,14 @@
 
     const reply = (payload) => {
       try {
-        window.postMessage({ channel: CHANNEL_RES, id: msg.id, ...payload }, window.location.origin);
+        document.dispatchEvent(
+          new CustomEvent(EVENT_RES, { detail: JSON.stringify({ id: msg.id, ...payload }) })
+        );
       } catch {}
     };
 
-    // Block background silent probing / vault-state enumeration when no real user gesture occurred.
-    if (navigator.userActivation && !navigator.userActivation.isActive) {
+    // Block passive probing on page load before any user gesture; allow after fetch delays in Safari/Chrome.
+    if (navigator.userActivation && !navigator.userActivation.isActive && !navigator.userActivation.hasBeenActive) {
       reply({ ok: false, fallback: true });
       return;
     }
@@ -326,4 +334,21 @@
       reply({ ok: false, fallback: true });
     }
   });
+
+  // Ensure passkey-inject.js runs in the page's MAIN world on Safari & Chrome.
+  try {
+    const p = api.runtime.sendMessage({ type: "inject_main_world" });
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch {}
+  try {
+    const mount = document.head || document.documentElement;
+    if (mount) {
+      const s = document.createElement("script");
+      s.src = api.runtime.getURL("passkey-inject.js");
+      s.async = false;
+      s.onload = () => s.remove();
+      s.onerror = () => s.remove();
+      mount.appendChild(s);
+    }
+  } catch {}
 })();

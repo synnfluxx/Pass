@@ -819,7 +819,7 @@ struct SettingsView: View {
                     Text("Server URL")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.textSecondary)
-                    TextField("https://twoogether.duckdns.org/pass-sync", text: $syncURLDraft)
+                    TextField("https://homesrv.tail4135d8.ts.net/pass-sync", text: $syncURLDraft)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, design: .monospaced))
                         .foregroundStyle(Theme.textPrimary)

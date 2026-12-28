@@ -47,13 +47,12 @@ open macos/Pass.xcodeproj
    - По кнопке **Fill** расширение заполняет логин + пароль на странице и копирует 2FA-код (если задан).
    - **Passkeys (WebAuthn)**: при регистрации/входе по пасскею на сайте (если vault разблокирован в расширении) появляется карточка Pass с подтверждением; если нажать *Use Browser* или vault заблокирован — срабатывает стандартный диалог браузера / Touch ID.
 
-## TODO: при переходе на платный Apple Developer аккаунт (\$99/год)
+## Free macOS integration
 
-Код расширения `PassAutoFill` уже лежит в `macos/PassAutoFill/`, но временно отвязан от сборки `Pass`, чтобы не требовать `App Groups` на бесплатном аккаунте. Чтобы включить системный AutoFill в Safari и приложениях:
+The free build embeds **Pass for Safari**. Enable it in *Safari → Settings →
+Extensions*, allow access to websites, then unlock Pass from the Safari toolbar.
+It provides password filling, 2FA copying, and passkeys without the paid
+macOS AutoFill credential-provider capability.
 
-1. **`macos/Pass/Pass.entitlements`**: раскомментировать `com.apple.security.application-groups` (`group.dev.mxwq.pass`).
-2. **`macos/Pass/Services/VaultConfig.swift`**: вернуть `static let appGroupID: String? = "group.dev.mxwq.pass"`.
-3. **`macos/Pass.xcodeproj` (в Xcode)**:
-   - Выбрать платный Team в *Signing & Capabilities* у обоих таргетов (`Pass` и `PassAutoFill`).
-   - В таргете `Pass` → *General* → *Frameworks, Libraries, and Embedded Content* добавить `PassAutoFill.appex` (Embed Without Signing / PlugIns).
-4. После запуска включить **Pass AutoFill** в *System Settings → General → AutoFill & Passwords*.
+The `PassAutoFill` target remains in the project for a future paid build. It is
+not embedded in the free `Pass.app`.

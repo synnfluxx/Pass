@@ -1,6 +1,9 @@
 import AppKit
 import Foundation
+import OSLog
 import SafariServices
+
+private let safariExtLogger = Logger(subsystem: "dev.mxwq.pass.safari", category: "handler")
 
 private final class ProfileSession {
     var handle: VaultHandle?
@@ -530,6 +533,10 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         }
 
         SafariVaultSessionManager.shared.processAsync(profileKey: profileKey, message: message) { replyPayload in
+            let action = message["action"] as? String ?? "<none>"
+            let ok = replyPayload["ok"] as? Bool ?? false
+            let err = replyPayload["error"] as? String ?? ""
+            safariExtLogger.notice("action=\(action, privacy: .public) ok=\(ok, privacy: .public) err=\(err, privacy: .public)")
             let response = NSExtensionItem()
             response.userInfo = [SFExtensionMessageKey: replyPayload]
             context.completeRequest(returningItems: [response], completionHandler: nil)

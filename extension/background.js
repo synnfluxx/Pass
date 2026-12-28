@@ -27,6 +27,43 @@ function isSafariRuntime() {
   }
 }
 
+// Register MAIN world WebAuthn interceptor programmatically for both Safari and Chrome.
+async function ensureMainWorldScript() {
+  if (!api.scripting?.registerContentScripts) return;
+  const spec = {
+    id: "pass-webauthn-main",
+    matches: ["https://*/*", "http://localhost/*"],
+    js: ["passkey-inject.js"],
+    runAt: "document_start",
+    world: "MAIN",
+    persistAcrossSessions: true,
+  };
+  try {
+    const existing = await api.scripting.getRegisteredContentScripts({ ids: [spec.id] });
+    if (existing && existing.length > 0) {
+      await api.scripting.updateContentScripts([spec]);
+    } else {
+      await api.scripting.registerContentScripts([spec]);
+    }
+  } catch {
+    try {
+      await api.scripting.registerContentScripts([spec]);
+    } catch {}
+  }
+}
+
+if (api.runtime?.onInstalled) {
+  api.runtime.onInstalled.addListener(() => {
+    ensureMainWorldScript();
+  });
+}
+if (api.runtime?.onStartup) {
+  api.runtime.onStartup.addListener(() => {
+    ensureMainWorldScript();
+  });
+}
+ensureMainWorldScript();
+
 function ensurePort() {
   if (port) return port;
   port = api.runtime.connectNative(HOST_NAME);
@@ -133,10 +170,12 @@ function canonicalizeRpId(rawRp) {
 }
 
 function parseTrustedOrigin(sender) {
-  if (!sender.origin || sender.origin === "null") return null;
+  // Safari omits sender.origin on MessageSender; derive from sender.url and cross-check when present.
+  if (sender.origin === "null") return null;
   try {
     const u = new URL(sender.url || "");
-    if (u.origin !== sender.origin) return null;
+    if (!u.origin || u.origin === "null") return null;
+    if (sender.origin && u.origin !== sender.origin) return null;
     const host = u.hostname.toLowerCase();
     if (u.protocol === "https:") {
       if (host !== "localhost" && !isValidDnsHost(host)) return null;
@@ -178,7 +217,7 @@ function sanitizeUV(raw) {
 }
 
 async function handleWebAuthn(payload, sender) {
-  if (sender.frameId !== 0) {
+  if (sender.frameId != null && sender.frameId !== 0) {
     return { ok: false, error: "Subframe WebAuthn not supported" };
   }
   const originInfo = parseTrustedOrigin(sender);
@@ -335,13 +374,41 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "Touch ID unlock is only supported in Safari" });
       return false;
     }
+    if (isSafariRuntime()) {
+      return sendNative(message.payload).catch((e) => ({ ok: false, error: String(e) }));
+    }
     sendNative(message.payload)
       .then(sendResponse)
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
 
+  if (message?.type === "inject_main_world") {
+    const tabId = sender.tab?.id;
+    if (tabId == null || (sender.frameId != null && sender.frameId !== 0) || !api.scripting?.executeScript) {
+      if (isSafariRuntime()) return Promise.resolve({ ok: false });
+      sendResponse({ ok: false });
+      return false;
+    }
+    const run = api.scripting
+      .executeScript({
+        target: { tabId },
+        files: ["passkey-inject.js"],
+        world: "MAIN",
+      })
+      .then(() => ({ ok: true }))
+      .catch(() => ({ ok: false }));
+    if (isSafariRuntime()) {
+      return run;
+    }
+    run.then(sendResponse);
+    return true;
+  }
+
   if (message?.type === "webauthn") {
+    if (isSafariRuntime()) {
+      return handleWebAuthn(message.payload, sender).catch((e) => ({ ok: false, error: String(e) }));
+    }
     handleWebAuthn(message.payload, sender)
       .then(sendResponse)
       .catch((e) => sendResponse({ ok: false, error: String(e) }));

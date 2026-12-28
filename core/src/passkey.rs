@@ -101,9 +101,52 @@ pub fn sign_assertion(
     client_data_json_b64url: &str,
     user_verified: bool,
 ) -> Result<PasskeyAssertion, String> {
-    let client_data_json = b64url_decode(client_data_json_b64url)?;
-    validate_client_data_for_rp(&client_data_json, &record.rp_id)?;
+    sign_assertion_with_origin(
+        record,
+        sign_count,
+        client_data_json_b64url,
+        user_verified,
+        None,
+    )
+}
 
+pub(crate) fn sign_assertion_with_origin(
+    record: &PasskeyRecord,
+    sign_count: u32,
+    client_data_json_b64url: &str,
+    user_verified: bool,
+    android_origin: Option<&str>,
+) -> Result<PasskeyAssertion, String> {
+    if android_origin.is_some() && !user_verified {
+        return Err("Android passkeys require user verification".into());
+    }
+    let client_data_json = b64url_decode(client_data_json_b64url)?;
+    validate_client_data_for_rp(&client_data_json, &record.rp_id, android_origin)?;
+    let client_data_hash: [u8; 32] = Sha256::digest(&client_data_json).into();
+    sign_assertion_hash(record, sign_count, &client_data_hash, user_verified)
+}
+
+pub(crate) fn sign_assertion_with_hash(
+    record: &PasskeyRecord,
+    sign_count: u32,
+    client_data_hash: &[u8],
+    user_verified: bool,
+) -> Result<PasskeyAssertion, String> {
+    if !user_verified {
+        return Err("Pre-hashed passkey assertions require user verification".into());
+    }
+    let hash: &[u8; 32] = client_data_hash
+        .try_into()
+        .map_err(|_| "client_data_hash must be 32 bytes".to_string())?;
+    sign_assertion_hash(record, sign_count, hash, user_verified)
+}
+
+fn sign_assertion_hash(
+    record: &PasskeyRecord,
+    sign_count: u32,
+    client_data_hash: &[u8; 32],
+    user_verified: bool,
+) -> Result<PasskeyAssertion, String> {
     let signing_key = SigningKey::from_slice(&record.private_key_bytes)
         .map_err(|e| format!("Invalid P-256 private key: {e}"))?;
 
@@ -114,10 +157,9 @@ pub fn sign_assertion(
     auth_data.push(flags);
     auth_data.extend_from_slice(&sign_count.to_be_bytes());
 
-    let client_data_hash = Sha256::digest(&client_data_json);
     let mut signed_payload = Vec::with_capacity(auth_data.len() + 32);
     signed_payload.extend_from_slice(&auth_data);
-    signed_payload.extend_from_slice(&client_data_hash);
+    signed_payload.extend_from_slice(client_data_hash);
 
     let signature: DerSignature = signing_key.sign(&signed_payload);
 
@@ -129,7 +171,11 @@ pub fn sign_assertion(
     })
 }
 
-fn validate_client_data_for_rp(client_data_json: &[u8], rp_id: &str) -> Result<(), String> {
+fn validate_client_data_for_rp(
+    client_data_json: &[u8],
+    rp_id: &str,
+    android_origin: Option<&str>,
+) -> Result<(), String> {
     if client_data_json.is_empty() || client_data_json.len() > MAX_CLIENT_DATA_BYTES {
         return Err("clientDataJSON exceeds allowed size".into());
     }
@@ -162,6 +208,17 @@ fn validate_client_data_for_rp(client_data_json: &[u8], rp_id: &str) -> Result<(
         .get("origin")
         .and_then(|v| v.as_str())
         .ok_or("Missing origin in clientDataJSON")?;
+    if let Some(expected) = android_origin {
+        let hash = origin
+            .strip_prefix("android:apk-key-hash:")
+            .filter(|hash| hash.len() == 43 && origin == expected)
+            .ok_or("Invalid Android origin")?;
+        let digest = b64url_decode(hash)?;
+        if digest.len() != 32 || b64url_encode(&digest) != hash {
+            return Err("Invalid Android certificate hash".into());
+        }
+        return Ok(());
+    }
     let host = extract_origin_host(origin)?;
     if !is_valid_rp_for_host(rp_id, &host) {
         return Err(format!(
@@ -477,6 +534,21 @@ mod tests {
         let mut signed_payload = auth_uv;
         signed_payload.extend_from_slice(&Sha256::digest(client_data));
         verifying_key.verify(&signed_payload, &der_sig).unwrap();
+
+        // Pre-hashed assertion signing (privileged browser clientDataHash)
+        let hash_bytes: [u8; 32] = Sha256::digest(client_data).into();
+        let assertion_hash = sign_assertion_with_hash(&record, 3, &hash_bytes, true).unwrap();
+        let auth_hash = b64url_decode(&assertion_hash.authenticator_data_b64url).unwrap();
+        assert_eq!(auth_hash[32], 0x05);
+        assert_eq!(u32::from_be_bytes(auth_hash[33..37].try_into().unwrap()), 3);
+        let sig_hash =
+            DerSignature::from_bytes(&b64url_decode(&assertion_hash.signature_b64url).unwrap())
+                .unwrap();
+        let mut payload_hash = auth_hash;
+        payload_hash.extend_from_slice(&hash_bytes);
+        verifying_key.verify(&payload_hash, &sig_hash).unwrap();
+        assert!(sign_assertion_with_hash(&record, 4, &hash_bytes, false).is_err());
+        assert!(sign_assertion_with_hash(&record, 4, &[0u8; 31], true).is_err());
 
         // Full Mozilla PSL rejects blogspot.com, myshopify.com, github.io, co.uk, com, IP literals
         for bad_rp in [

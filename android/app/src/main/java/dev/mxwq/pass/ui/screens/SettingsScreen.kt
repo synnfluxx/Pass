@@ -1,5 +1,7 @@
 package dev.mxwq.pass.ui.screens
 
+import dev.mxwq.pass.SystemIntegrationSettings
+
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -67,7 +69,7 @@ fun SettingsScreen(
     onDeleteFolder: (String) -> Unit
 ) {
     var syncUrl by remember(state.syncServerUrl) {
-        mutableStateOf(state.syncServerUrl.ifBlank { "https://twoogether.duckdns.org/pass-sync" })
+        mutableStateOf(state.syncServerUrl.ifBlank { "https://homesrv.tail4135d8.ts.net/pass-sync" })
     }
     var syncToken by remember { mutableStateOf("") }
     var syncConfigErr by remember { mutableStateOf<String?>(null) }
@@ -122,6 +124,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
                 )
             }
+            SettingsSection("ANDROID") { SystemIntegrationSettings() }
             SettingsSection("SYNC") {
                 if (state.isSyncConfigured) {
                     val statusText = when {

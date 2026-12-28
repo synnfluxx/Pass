@@ -1,5 +1,7 @@
 package dev.mxwq.pass.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -17,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -39,7 +43,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -71,9 +78,133 @@ private const val FILTER_ALL = "__ALL__"
 private const val FILTER_2FA = "__2FA__"
 
 class VaultListState {
+    var focusSearch by mutableStateOf(false)
+    fun requestSearch() {
+        query = ""
+        filter = FILTER_ALL
+        focusSearch = true
+    }
     var query by mutableStateOf("")
     var filter by mutableStateOf(FILTER_ALL)
     val scroll = LazyListState()
+}
+
+internal sealed class VaultListItem {
+    abstract val key: String
+
+    data class FolderHeader(
+        val path: String,
+        val name: String,
+        val depth: Int,
+        val totalCount: Int,
+        val isCollapsed: Boolean
+    ) : VaultListItem() {
+        override val key: String = "folder:${path.lowercase()}"
+    }
+
+    data class Entry(
+        val entry: EntrySummary,
+        val depth: Int
+    ) : VaultListItem() {
+        override val key: String = "entry:${entry.id}"
+    }
+}
+
+internal fun normalizeFolderPath(raw: String): String =
+    raw.split('/').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
+
+internal fun buildVisibleVaultItems(
+    entries: List<EntrySummary>,
+    folders: List<String>,
+    collapsedFolders: Set<String>,
+    query: String
+): List<VaultListItem> {
+    val q = query.trim().lowercase()
+    val entriesByFolder = mutableMapOf<String, MutableList<EntrySummary>>()
+    val rootEntries = mutableListOf<EntrySummary>()
+    val canonicalByKey = mutableMapOf<String, String>()
+    val childrenByParent = mutableMapOf<String, MutableList<String>>()
+
+    fun register(raw: String) {
+        val norm = normalizeFolderPath(raw)
+        if (norm.isEmpty()) return
+        var acc = ""
+        for (seg in norm.split('/')) {
+            val parentKey = acc.lowercase()
+            acc = if (acc.isEmpty()) seg else "$acc/$seg"
+            val key = acc.lowercase()
+            if (key !in canonicalByKey) {
+                canonicalByKey[key] = acc
+                childrenByParent.getOrPut(parentKey) { mutableListOf() }.add(key)
+            }
+        }
+    }
+
+    if (q.isEmpty()) {
+        for (f in folders) register(f)
+    }
+    for (entry in entries) {
+        val norm = normalizeFolderPath(entry.folder)
+        if (norm.isEmpty()) {
+            rootEntries.add(entry)
+        } else {
+            register(norm)
+            entriesByFolder.getOrPut(norm.lowercase()) { mutableListOf() }.add(entry)
+        }
+    }
+
+    data class TreeNode(
+        val path: String,
+        val name: String,
+        val depth: Int,
+        val children: List<TreeNode>,
+        val directEntries: List<EntrySummary>,
+        val totalCount: Int
+    )
+
+    fun buildNode(key: String, depth: Int): TreeNode? {
+        val path = canonicalByKey[key] ?: return null
+        val name = path.substringAfterLast('/')
+        val childKeys = (childrenByParent[key] ?: emptyList())
+            .sortedBy { (canonicalByKey[it] ?: it).lowercase() }
+        val childNodes = childKeys.mapNotNull { buildNode(it, depth + 1) }
+        val direct = entriesByFolder[key] ?: emptyList()
+        val total = direct.size + childNodes.sumOf { it.totalCount }
+        if (q.isNotEmpty() && total == 0 && !name.lowercase().contains(q)) {
+            return null
+        }
+        return TreeNode(path, name, depth, childNodes, direct, total)
+    }
+
+    val topKeys = (childrenByParent[""] ?: emptyList())
+        .sortedBy { (canonicalByKey[it] ?: it).lowercase() }
+    val topNodes = topKeys.mapNotNull { buildNode(it, 0) }
+
+    val out = mutableListOf<VaultListItem>()
+    fun appendNode(node: TreeNode) {
+        val collapsed = q.isEmpty() && (node.path.lowercase() in collapsedFolders)
+        out.add(
+            VaultListItem.FolderHeader(
+                path = node.path,
+                name = node.name,
+                depth = node.depth,
+                totalCount = node.totalCount,
+                isCollapsed = collapsed
+            )
+        )
+        if (!collapsed) {
+            for (child in node.children) appendNode(child)
+            for (entry in node.directEntries) {
+                out.add(VaultListItem.Entry(entry, depth = node.depth + 1))
+            }
+        }
+    }
+
+    for (node in topNodes) appendNode(node)
+    for (entry in rootEntries) {
+        out.add(VaultListItem.Entry(entry, depth = 0))
+    }
+    return out
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,9 +219,17 @@ fun VaultListScreen(
     onSyncNow: () -> Unit,
     onLock: () -> Unit,
     onGetTotp: (String) -> TotpCode?,
-    onCopyTotp: (String, String) -> Unit
+    onCopyTotp: (String, String) -> Unit,
+    onToggleFolder: (String) -> Unit = {}
 ) {
     val query = listState.query
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(listState.focusSearch) {
+        if (listState.focusSearch) {
+            searchFocus.requestFocus()
+            listState.focusSearch = false
+        }
+    }
     val selectedFilter = listState.filter
     var foldersOpen by remember { mutableStateOf(false) }
     LaunchedEffect(state.folders, selectedFilter) {
@@ -132,7 +271,13 @@ fun VaultListScreen(
         } else matches
     }
 
-    val folderCounts = remember(filtered) { filtered.groupingBy { it.folder }.eachCount() }
+    val visibleTreeItems = remember(filtered, state.folders, state.collapsedFolders, query, selectedFilter) {
+        if (selectedFilter == FILTER_ALL) {
+            buildVisibleVaultItems(filtered, state.folders, state.collapsedFolders, query)
+        } else {
+            emptyList()
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -229,7 +374,8 @@ fun VaultListScreen(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
                     cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.weight(1f).then(field).semantics { contentDescription = "Search vault" },
+                    modifier = Modifier.weight(1f).then(field).focusRequester(searchFocus)
+                        .semantics { contentDescription = "Search vault" },
                     decorationBox = { input ->
                         Row(
                             Modifier.heightIn(min = 48.dp).padding(start = 12.dp),
@@ -292,7 +438,7 @@ fun VaultListScreen(
                 }
             }
 
-            if (filtered.isEmpty()) {
+            if (filtered.isEmpty() && (selectedFilter != FILTER_ALL || visibleTreeItems.isEmpty())) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -303,29 +449,76 @@ fun VaultListScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            } else if (selectedFilter == FILTER_ALL) {
+                LazyColumn(
+                    state = listState.scroll,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                ) {
+                    items(visibleTreeItems, key = { it.key }) { item ->
+                        when (item) {
+                            is VaultListItem.FolderHeader -> {
+                                val rotation by animateFloatAsState(
+                                    targetValue = if (item.isCollapsed) 0f else 90f,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "folderChevron"
+                                )
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onToggleFolder(item.path) }
+                                        .heightIn(min = 48.dp)
+                                        .padding(start = (8 + item.depth * 16).dp, end = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = if (item.isCollapsed) "Expand ${item.name}" else "Collapse ${item.name}",
+                                        tint = colors.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp).rotate(rotation)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(Icons.Default.Folder, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        item.name,
+                                        Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        item.totalCount.toString(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            is VaultListItem.Entry -> {
+                                val entry = item.entry
+                                val selection = Modifier.semantics { this.selected = entry.id == selectedId }
+                                val row = if (entry.id == selectedId) selection
+                                    .background(colors.surfaceContainerHighest, RoundedCornerShape(10.dp))
+                                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(10.dp))
+                                else selection
+                                EntryListRow(
+                                    modifier = row,
+                                    indentDepth = item.depth,
+                                    entry = entry,
+                                    onClick = { onSelectEntry(entry.id) }
+                                )
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(12.dp)) }
+                }
             } else {
                 LazyColumn(
                     state = listState.scroll,
                     modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
                 ) {
-                    itemsIndexed(filtered, key = { _, entry -> entry.id }) { index, entry ->
-                        val grouped = selectedFilter == FILTER_ALL && entry.folder.isNotBlank()
-                        if (grouped && filtered.getOrNull(index - 1)?.folder != entry.folder) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                    .clickable { listState.filter = entry.folder }
-                                    .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Folder, null, Modifier.size(17.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(entry.folder, Modifier.weight(1f), maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.bodyMedium)
-                                Text(folderCounts.getValue(entry.folder).toString(),
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                            }
-                        }
+                    itemsIndexed(filtered, key = { _, entry -> entry.id }) { _, entry ->
                         val selection = Modifier.semantics { this.selected = entry.id == selectedId }
                         val row = if (entry.id == selectedId) selection
                             .background(colors.surfaceContainerHighest, RoundedCornerShape(10.dp))
@@ -343,7 +536,7 @@ fun VaultListScreen(
                         } else {
                             EntryListRow(
                                 modifier = row,
-                                grouped = grouped,
+                                indentDepth = 0,
                                 entry = entry,
                                 onClick = { onSelectEntry(entry.id) }
                             )
@@ -359,7 +552,7 @@ fun VaultListScreen(
 @Composable
 private fun EntryListRow(
     modifier: Modifier,
-    grouped: Boolean,
+    indentDepth: Int,
     entry: EntrySummary,
     onClick: () -> Unit
 ) {
@@ -369,7 +562,7 @@ private fun EntryListRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(start = if (grouped) 24.dp else 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp)
+            .padding(start = (10 + indentDepth * 16).dp, end = 10.dp, top = 9.dp, bottom = 9.dp)
     ) {
         MonogramBadge(entry.title)
         Spacer(Modifier.width(14.dp))

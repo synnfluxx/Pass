@@ -3,6 +3,8 @@ package dev.mxwq.pass
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.mxwq.pass.ui.theme.passColorScheme
+import dev.mxwq.pass.ui.screens.VaultListItem
+import dev.mxwq.pass.ui.screens.buildVisibleVaultItems
 import dev.mxwq.pass.ui.screens.entryMonogram
 import dev.mxwq.pass.ui.theme.strengthColor
 import dev.mxwq.pass.ui.theme.PassColors
@@ -10,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.pass_core.EntrySummary
 
 class PassDesignTest {
     @Test
@@ -56,5 +59,47 @@ class PassDesignTest {
     fun wideVaultStartsAt840Dp() {
         assertFalse(isWideVault(839.dp))
         assertTrue(isWideVault(840.dp))
+    }
+
+    @Test
+    fun folderTreeCollapsesNestedFoldersAndExpandsOnSearch() {
+        fun sample(id: String, title: String, folder: String) = EntrySummary(
+            id = id,
+            title = title,
+            subtitle = "",
+            category = "LOGIN",
+            folder = folder,
+            username = "u",
+            website = "",
+            extraWebsites = emptyList(),
+            hasTotp = false,
+            updatedAt = 0L
+        )
+        val entries = listOf(
+            sample("1", "AWS", "Work/Cloud"),
+            sample("2", "Slack", "Work"),
+            sample("3", "RootItem", "")
+        )
+        val folders = listOf("Work", "Work/Cloud")
+
+        // Expanded: Work -> Cloud -> AWS -> Slack -> RootItem
+        val expanded = buildVisibleVaultItems(entries, folders, emptySet(), "")
+        assertEquals(
+            listOf("folder:work", "folder:work/cloud", "entry:1", "entry:2", "entry:3"),
+            expanded.map { it.key }
+        )
+        val workHeader = expanded.first() as VaultListItem.FolderHeader
+        assertEquals(2, workHeader.totalCount)
+        assertFalse(workHeader.isCollapsed)
+
+        // Collapsed Work hides both Work/Cloud and its entries, keeps RootItem
+        val collapsed = buildVisibleVaultItems(entries, folders, setOf("work"), "")
+        assertEquals(listOf("folder:work", "entry:3"), collapsed.map { it.key })
+        assertTrue((collapsed.first() as VaultListItem.FolderHeader).isCollapsed)
+
+        // Active search auto-expands matching collapsed folders
+        val searched = buildVisibleVaultItems(listOf(entries[0]), folders, setOf("work"), "aws")
+        assertEquals(listOf("folder:work", "folder:work/cloud", "entry:1"), searched.map { it.key })
+        assertFalse((searched.first() as VaultListItem.FolderHeader).isCollapsed)
     }
 }

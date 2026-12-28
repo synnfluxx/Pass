@@ -49,13 +49,13 @@ class SyncClientTest {
         val prodClient = SyncClient(allowInsecureForTests = false)
         var threw = false
         try {
-            prodClient.buildVaultEndpoint("http://twoogether.duckdns.org/pass-sync")
+            prodClient.buildVaultEndpoint("http://homesrv.tail4135d8.ts.net/pass-sync")
         } catch (_: IllegalArgumentException) {
             threw = true
         }
         assertTrue("Expected cleartext HTTP URL to be rejected", threw)
-        val https = prodClient.buildVaultEndpoint("https://twoogether.duckdns.org/pass-sync/")
-        assertEquals("https://twoogether.duckdns.org/pass-sync/v1/vault", https.toString())
+        val https = prodClient.buildVaultEndpoint("https://homesrv.tail4135d8.ts.net/pass-sync/")
+        assertEquals("https://homesrv.tail4135d8.ts.net/pass-sync/v1/vault", https.toString())
     }
 
     @Test

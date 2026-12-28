@@ -42,6 +42,7 @@ data class VaultUiState(
     val isBusy: Boolean = false,
     val entries: List<EntrySummary> = emptyList(),
     val folders: List<String> = emptyList(),
+    val collapsedFolders: Set<String> = emptySet(),
     val biometryEnabled: Boolean = false,
     val isSyncConfigured: Boolean = false,
     val syncServerUrl: String = "",
@@ -64,14 +65,59 @@ class VaultRepository(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var handle: VaultHandle? = null
+    @Volatile private var handle: VaultHandle? = null
     private var syncJob: Job? = null
     private var debounceSyncJob: Job? = null
     private var backgroundLockJob: Job? = null
     private var toastJob: Job? = null
     private var localDirty = false
     private var pendingResync = false
-    private var lockEpoch = 0L
+    @Volatile private var lockEpoch = 0L
+    internal val sessionEpoch get() = lockEpoch
+
+    internal fun systemVault(): VaultHandle? = handle?.takeIf { state.value.isUnlocked }
+
+    internal fun systemVaultChanged() {
+        scope.launch {
+            runCatching { reloadSnapshot() }
+            scheduleDebouncedSync()
+        }
+    }
+
+    // Keep an existing session intact while verifying a single Android request.
+    internal suspend fun verifySystemRequest(
+        cipher: Cipher?,
+        password: String?,
+        stillValid: () -> Boolean
+    ): Boolean {
+        var candidate: VaultHandle? = null
+        try {
+            withContext(Dispatchers.IO) {
+                candidate = if (cipher != null) {
+                    val key = keystore.decryptVaultKey(cipher)
+                    try {
+                        VaultHandle.openWithKey(prefs.vaultPath, key)
+                    } finally {
+                        key.fill(0)
+                    }
+                } else {
+                    VaultHandle.openWithPassword(prefs.vaultPath, requireNotNull(password))
+                }
+            }
+            if (!stillValid()) return false
+            val verified = candidate ?: return false
+            val active = systemVault()
+            if (active != null) {
+                return active.getVaultId() == verified.getVaultId() &&
+                    active.getKeyEpoch() == verified.getKeyEpoch()
+            }
+            onOpened(verified)
+            candidate = null
+            return true
+        } finally {
+            candidate?.lock()
+        }
+    }
 
     private val _state = MutableStateFlow(VaultUiState())
     val state: StateFlow<VaultUiState> = _state.asStateFlow()
@@ -92,9 +138,21 @@ class VaultRepository(context: Context) {
                 syncServerUrl = syncUrl,
                 syncLastSyncedAtMs = prefs.syncLastSyncedAtEpochMs,
                 autoLockMinutes = prefs.autoLockMinutes,
-                clipboardClearSeconds = prefs.clipboardClearSeconds
+                clipboardClearSeconds = prefs.clipboardClearSeconds,
+                collapsedFolders = prefs.collapsedFolders
             )
         }
+    }
+
+    fun toggleFolderCollapsed(folderPath: String) {
+        val key = folderPath.trim().lowercase()
+        if (key.isEmpty()) return
+        val next = prefs.collapsedFolders.toMutableSet()
+        if (!next.add(key)) {
+            next.remove(key)
+        }
+        prefs.collapsedFolders = next
+        _state.update { it.copy(collapsedFolders = next) }
     }
 
     fun clearError() {
